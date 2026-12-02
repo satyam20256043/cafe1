@@ -19,7 +19,8 @@ const NEVER_CACHE = [
 
 // Pages behind the server's password pop-up (Caddy basic auth). The browser must load these
 // itself: when this worker fetched them, Chrome kept re-asking for the pop-up password.
-const BROWSER_ONLY = ['/hq', '/admin-login'];
+// The sales-kit pages are login-gated (data/routes/private-pages.js): never keep a copy here.
+const BROWSER_ONLY = ['/hq', '/admin-login', '/sales-call-guide.html', '/sales-playbook.html'];
 
 // ── Install: pre-cache shell ──────────────────────────────────────────────────
 self.addEventListener('install', event => {

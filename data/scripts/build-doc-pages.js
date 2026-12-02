@@ -1,8 +1,9 @@
 'use strict';
 // Builds web pages from the Markdown in docs/:
-//   docs/ZORDIC_SALES_CALL_SCRIPT.md → public/sales-call-guide.html   (sales team)
-//   docs/ZORDIC_PITCH_PLAYBOOK.md    → public/sales-playbook.html     (sales team)
+//   docs/ZORDIC_SALES_CALL_SCRIPT.md → private/sales-call-guide.html  (sales team — served by data/routes/private-pages.js)
+//   docs/ZORDIC_PITCH_PLAYBOOK.md    → private/sales-playbook.html    (sales team — served by data/routes/private-pages.js)
 //   docs/ZORDICAL_OWNER_GUIDE.md     → public/owner-guide.html        (café owners, served at /owner-guide)
+// Sales pages live in private/, not public/: express.static would hand them to anyone with the link.
 // Run after editing any of them:  node data/scripts/build-doc-pages.js
 // Handles the Markdown these docs use: headings, paragraphs, quotes, lists, tables, rules,
 // [links](url), **bold**, *italic* and `code`.
@@ -15,8 +16,8 @@ const SALES_NAV = '<span style="font-size:14px"><a href="/pitch">Pitch deck</a> 
 const SALES_FOOT = 'For the Zordical sales team · <a href="/sales">Back to the sales dashboard</a>';
 
 const PAGES = [
-  { src: 'docs/ZORDIC_SALES_CALL_SCRIPT.md', out: 'public/sales-call-guide.html', title: 'Sales Call Guide', noindex: true, nav: SALES_NAV, foot: SALES_FOOT },
-  { src: 'docs/ZORDIC_PITCH_PLAYBOOK.md', out: 'public/sales-playbook.html', title: 'Pitch Playbook', noindex: true, nav: SALES_NAV, foot: SALES_FOOT },
+  { src: 'docs/ZORDIC_SALES_CALL_SCRIPT.md', out: 'private/sales-call-guide.html', title: 'Sales Call Guide', noindex: true, nav: SALES_NAV, foot: SALES_FOOT },
+  { src: 'docs/ZORDIC_PITCH_PLAYBOOK.md', out: 'private/sales-playbook.html', title: 'Pitch Playbook', noindex: true, nav: SALES_NAV, foot: SALES_FOOT },
   {
     src: 'docs/ZORDICAL_OWNER_GUIDE.md', out: 'public/owner-guide.html', title: 'Owner Guide',
     description: 'How to set up and run your café on Zordical: WhatsApp AI receptionist, QR table ordering, loyalty, offers and your plan.',

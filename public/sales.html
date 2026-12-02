@@ -148,9 +148,14 @@ function fmtMoney(n){ return '₹'+Math.round(n||0).toLocaleString('en-IN'); }
 // cafehq_token is never touched; falls back to a normal rep login. ──
 function getToken(){ return localStorage.getItem('cafehq_impersonate_token') || localStorage.getItem('cafehq_token'); }
 function authHdr(){ return { 'Authorization': 'Bearer ' + getToken() }; }
-function returnToHQ(){ localStorage.removeItem('cafehq_impersonate_token'); window.location.href = '/hq'; }
+// The sales-kit pages run on an HttpOnly cookie (data/routes/private-pages.js), since a
+// plain link can't send the Bearer token. Get it once the login checks out; drop it on exit.
+function grantDocsAccess(){ fetch('/api/sales/docs-access', { method: 'POST', headers: authHdr() }).catch(() => {}); }
+function dropDocsAccess(){ fetch('/api/sales/docs-access', { method: 'DELETE', keepalive: true }).catch(() => {}); }
+function returnToHQ(){ dropDocsAccess(); localStorage.removeItem('cafehq_impersonate_token'); window.location.href = '/hq'; }
 function doLogout(){
   if (localStorage.getItem('cafehq_impersonate_token')) { returnToHQ(); return; }
+  dropDocsAccess();
   localStorage.removeItem('cafehq_token');
   localStorage.removeItem('cafehq_staff');
   window.location.href = '/sales-login';
@@ -169,6 +174,7 @@ async function init(){
       return;
     }
     ME = me;
+    grantDocsAccess();
     document.getElementById('rep-name-label').textContent = me.name || '';
     if (me.impersonatedBy) {
       document.getElementById('imp-rep-name').textContent = me.name || '';

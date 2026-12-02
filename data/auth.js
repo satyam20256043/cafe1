@@ -38,6 +38,23 @@ function verifyToken(token) {
   }
 }
 
+// Narrow-purpose tokens (e.g. the sales-docs cookie). Signed with a key derived from
+// JWT_SECRET + scope, so requireAuth (plain JWT_SECRET) can never accept one as a login,
+// and a token for one scope never passes for another.
+const scopedKey = (scope) => `${JWT_SECRET}|scope:${scope}`;
+function signScopedToken(scope, payload, expiresIn) {
+  return jwt.sign({ ...payload, scope }, scopedKey(scope), { expiresIn, algorithm: 'HS256' });
+}
+function verifyScopedToken(scope, token) {
+  try {
+    const payload = jwt.verify(token, scopedKey(scope), { algorithms: ['HS256'] });
+    if (payload.scope !== scope) return { ok: false, error: 'wrong scope' };
+    return { ok: true, payload };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+}
+
 // ── Middleware: require valid JWT ─────────────────────────────────────────────
 function requireAuth(req, res, next) {
   const header = req.headers['authorization'] || '';
@@ -247,6 +264,7 @@ function logoutHandler(req, res) {
 
 module.exports = {
   hashPassword, checkPassword, signToken, verifyToken,
+  signScopedToken, verifyScopedToken,
   requireAuth, requireRole,
   loginHandler, changePasswordHandler,
   listStaffHandler, createStaffHandler, updateStaffHandler,
