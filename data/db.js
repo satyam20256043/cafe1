@@ -850,6 +850,57 @@ db.exec(`
 try { db.prepare('ALTER TABLE orders ADD COLUMN invoice_id TEXT').run(); } catch (e) { /* already there */ }
 db.exec('CREATE INDEX IF NOT EXISTS idx_orders_invoice ON orders(invoice_id)');
 
+// ── Inventory: stock items, recipes, stock movements ──────────────────────────
+// Each stock item is counted in one base unit (g, ml or pcs; screens show kg / L
+// when large). A recipe says how much of each stock item one serving of a menu
+// item uses. Every change to a quantity is a row in stock_movements, so the
+// on-hand figure can always be explained. Stock may go negative: a sale is never
+// blocked because the count is off; a physical count corrects it.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS stock_items (
+    id             TEXT PRIMARY KEY,
+    business_id    TEXT NOT NULL,
+    name           TEXT NOT NULL,
+    unit           TEXT NOT NULL DEFAULT 'g',   -- g | ml | pcs
+    qty            REAL NOT NULL DEFAULT 0,     -- on hand, in the base unit
+    reorder_level  REAL NOT NULL DEFAULT 0,
+    cost_per_unit  REAL NOT NULL DEFAULT 0,     -- ₹ per base unit, from the latest purchase
+    active         INTEGER NOT NULL DEFAULT 1,
+    created_at     DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at     DATETIME DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE INDEX IF NOT EXISTS idx_stock_items_business ON stock_items(business_id, active);
+
+  CREATE TABLE IF NOT EXISTS recipe_lines (
+    business_id    TEXT NOT NULL,
+    menu_item_id   TEXT NOT NULL,
+    stock_item_id  TEXT NOT NULL,
+    qty            REAL NOT NULL,               -- per serving, in the stock item's base unit
+    PRIMARY KEY (business_id, menu_item_id, stock_item_id)
+  );
+  CREATE INDEX IF NOT EXISTS idx_recipe_lines_stock ON recipe_lines(stock_item_id);
+
+  CREATE TABLE IF NOT EXISTS stock_movements (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    business_id    TEXT NOT NULL,
+    stock_item_id  TEXT NOT NULL,
+    kind           TEXT NOT NULL,               -- opening | purchase | sale | sale_return | wastage | count
+    delta          REAL NOT NULL,
+    qty_after      REAL NOT NULL,
+    unit_cost      REAL,                        -- ₹ per base unit at the time
+    order_id       TEXT,
+    note           TEXT,
+    created_by     TEXT,
+    created_at     DATETIME DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE INDEX IF NOT EXISTS idx_stock_mov_business ON stock_movements(business_id, created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_stock_mov_item     ON stock_movements(stock_item_id, created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_stock_mov_order    ON stock_movements(order_id);
+`);
+// NULL = placed before inventory existed (never touched); 0 = not yet taken out
+// of stock; 1 = taken out. New orders are inserted with 0 (createOrder).
+try { db.prepare('ALTER TABLE orders ADD COLUMN stock_deducted INTEGER').run(); } catch (e) { /* already there */ }
+
 // ── Order helpers ─────────────────────────────────────────────────────────────
 // deliveryAddress/deliveryFee default to ''/0 and `status` defaults to
 // 'pending' — every existing call site (which passes none of these) inserts a
@@ -860,9 +911,9 @@ function createOrder({ businessId, customerName, customerPhone, tableNo, orderTy
   const id = `ord_${Date.now()}_${Math.random().toString(36).slice(2,6)}`;
   db.prepare(`
     INSERT INTO orders
-      (id,business_id,customer_name,customer_phone,table_no,order_type,items,subtotal,discount,tax,total,notes,payment_method,delivery_address,delivery_fee,status,payment_status,created_at,updated_at)
+      (id,business_id,customer_name,customer_phone,table_no,order_type,items,subtotal,discount,tax,total,notes,payment_method,delivery_address,delivery_fee,status,payment_status,stock_deducted,created_at,updated_at)
     VALUES
-      (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'pending',datetime('now'),datetime('now'))
+      (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'pending',0,datetime('now'),datetime('now'))
   `).run(id, businessId, customerName, customerPhone||'', tableNo||'', orderType||'dine_in',
          JSON.stringify(items), subtotal, discount||0, tax, total, notes||'', paymentMethod||'cash',
          deliveryAddress||'', deliveryFee||0, status||'pending');
@@ -1003,6 +1054,169 @@ const cancelInvoice = db.transaction((id, reason) => {
   db.prepare(`UPDATE orders SET invoice_id=NULL, updated_at=datetime('now') WHERE invoice_id=?`).run(id);
   return getInvoiceById(id);
 });
+
+// ── Inventory helpers ─────────────────────────────────────────────────────────
+const r3 = (n) => Math.round((Number(n) || 0) * 1000) / 1000;
+const isLow = (qty, level) => qty <= 0 || (level > 0 && qty <= level);
+
+function getStockItem(id) {
+  return db.prepare('SELECT * FROM stock_items WHERE id=?').get(id);
+}
+
+// Active stock items, each with how many menu items use it.
+function listStockItems(businessId) {
+  return db.prepare(`SELECT s.*, (SELECT COUNT(*) FROM recipe_lines r WHERE r.stock_item_id = s.id) AS used_in
+                     FROM stock_items s WHERE s.business_id=? AND s.active=1 ORDER BY s.name COLLATE NOCASE`)
+    .all(businessId);
+}
+
+function findActiveStockItemByName(businessId, name, exceptId) {
+  return db.prepare(`SELECT id FROM stock_items WHERE business_id=? AND active=1 AND name=? COLLATE NOCASE AND id != ?`)
+    .get(businessId, name, exceptId || '');
+}
+
+const insertMovementStmt = db.prepare(`INSERT INTO stock_movements
+  (business_id, stock_item_id, kind, delta, qty_after, unit_cost, order_id, note, created_by, created_at)
+  VALUES (?,?,?,?,?,?,?,?,?, datetime('now'))`);
+const setStockQtyStmt = db.prepare(`UPDATE stock_items SET qty=?, updated_at=datetime('now') WHERE id=?`);
+
+// Applies `delta` to one stock item and records why. Returns the movement plus
+// whether this change took the item to or below its reorder level.
+function moveStock(item, kind, delta, { unitCost, orderId, note, createdBy } = {}) {
+  const before = item.qty;
+  const after = r3(before + delta);
+  setStockQtyStmt.run(after, item.id);
+  insertMovementStmt.run(item.business_id, item.id, kind, r3(delta), after,
+    unitCost == null ? item.cost_per_unit : unitCost, orderId || null, note || '', createdBy || '');
+  item.qty = after;
+  return { becameLow: !isLow(before, item.reorder_level) && isLow(after, item.reorder_level) };
+}
+
+const createStockItem = db.transaction(({ businessId, name, unit, qty, reorderLevel, costPerUnit, createdBy }) => {
+  const id = `stk_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  db.prepare(`INSERT INTO stock_items (id, business_id, name, unit, qty, reorder_level, cost_per_unit)
+              VALUES (?,?,?,?,0,?,?)`).run(id, businessId, name, unit, r3(reorderLevel), costPerUnit || 0);
+  const item = getStockItem(id);
+  if (qty) moveStock(item, 'opening', qty, { note: 'Opening stock', createdBy });
+  return getStockItem(id);
+});
+
+function updateStockItem(id, { name, reorderLevel, costPerUnit }) {
+  db.prepare(`UPDATE stock_items SET name=?, reorder_level=?, cost_per_unit=?, updated_at=datetime('now') WHERE id=?`)
+    .run(name, r3(reorderLevel), costPerUnit || 0, id);
+  return getStockItem(id);
+}
+
+// Removes an item from the stock list and from every recipe. Its history stays.
+const archiveStockItem = db.transaction((id) => {
+  db.prepare(`UPDATE stock_items SET active=0, updated_at=datetime('now') WHERE id=?`).run(id);
+  db.prepare('DELETE FROM recipe_lines WHERE stock_item_id=?').run(id);
+});
+
+// A manual change: purchase (adds qty), wastage (removes qty) or count (sets the
+// on-hand figure to what was counted). A purchase with a unit cost updates the
+// item's cost. Returns { item, becameLow }.
+const adjustStock = db.transaction((id, { kind, qty, unitCost, note, createdBy }) => {
+  const item = getStockItem(id);
+  const delta = kind === 'purchase' ? qty : kind === 'wastage' ? -qty : r3(qty - item.qty);
+  if (kind === 'purchase' && unitCost > 0) {
+    db.prepare('UPDATE stock_items SET cost_per_unit=? WHERE id=?').run(unitCost, id);
+    item.cost_per_unit = unitCost;
+  }
+  const { becameLow } = moveStock(item, kind, delta, { note, createdBy });
+  return { item: getStockItem(id), becameLow };
+});
+
+// { menuItemId: [{ stock_item_id, qty }] } for every recipe of the café.
+function getRecipes(businessId) {
+  const out = {};
+  for (const r of db.prepare('SELECT menu_item_id, stock_item_id, qty FROM recipe_lines WHERE business_id=?').all(businessId)) {
+    (out[r.menu_item_id] = out[r.menu_item_id] || []).push({ stock_item_id: r.stock_item_id, qty: r.qty });
+  }
+  return out;
+}
+
+// Replaces one menu item's recipe. `lines` are already validated by the caller.
+const setRecipe = db.transaction((businessId, menuItemId, lines) => {
+  db.prepare('DELETE FROM recipe_lines WHERE business_id=? AND menu_item_id=?').run(businessId, menuItemId);
+  const ins = db.prepare('INSERT INTO recipe_lines (business_id, menu_item_id, stock_item_id, qty) VALUES (?,?,?,?)');
+  for (const l of lines) ins.run(businessId, menuItemId, l.stockItemId, r3(l.qty));
+  return getRecipes(businessId)[menuItemId] || [];
+});
+
+// Takes an order's ingredients out of stock, once. Skips orders placed before
+// inventory existed (stock_deducted NULL), already taken out (1), cancelled, or
+// still awaiting approval: returns null for those. Otherwise returns the stock
+// items this pushed to or below their reorder level: [{ id, name, unit, qty, reorder_level }].
+const deductStockForOrder = db.transaction((orderId) => {
+  const order = db.prepare('SELECT id, business_id, items, status, stock_deducted FROM orders WHERE id=?').get(orderId);
+  if (!order || order.stock_deducted !== 0 || ['cancelled', 'pending_approval'].includes(order.status)) return null;
+  const recipes = getRecipes(order.business_id);
+  const need = new Map();
+  for (const line of JSON.parse(order.items || '[]')) {
+    const qty = Math.max(1, parseInt(line.qty, 10) || 1);
+    for (const r of recipes[String(line.id)] || []) need.set(r.stock_item_id, (need.get(r.stock_item_id) || 0) + r.qty * qty);
+  }
+  const low = [];
+  for (const [stockId, amount] of need) {
+    const item = getStockItem(stockId);
+    if (!item || !item.active || !(amount > 0)) continue;
+    if (moveStock(item, 'sale', -amount, { orderId }).becameLow) {
+      low.push({ id: item.id, name: item.name, unit: item.unit, qty: item.qty, reorder_level: item.reorder_level });
+    }
+  }
+  db.prepare('UPDATE orders SET stock_deducted=1 WHERE id=?').run(orderId);
+  return low;
+});
+
+// Puts back exactly what deductStockForOrder took for this order (from its
+// movements, not today's recipes, which may have changed since). Returns the
+// number of stock items restored.
+const restoreStockForOrder = db.transaction((orderId) => {
+  const order = db.prepare('SELECT id, stock_deducted FROM orders WHERE id=?').get(orderId);
+  if (!order || order.stock_deducted !== 1) return 0;
+  const net = db.prepare(`SELECT stock_item_id, SUM(delta) AS delta FROM stock_movements
+                          WHERE order_id=? AND kind IN ('sale','sale_return') GROUP BY stock_item_id`).all(orderId);
+  let n = 0;
+  for (const m of net) {
+    const item = getStockItem(m.stock_item_id);
+    if (!item || !(m.delta < 0)) continue;
+    moveStock(item, 'sale_return', -m.delta, { orderId, note: 'Order cancelled' });
+    n++;
+  }
+  db.prepare('UPDATE orders SET stock_deducted=0 WHERE id=?').run(orderId);
+  return n;
+});
+
+// Movements, newest first, optionally for one item and/or a [fromUtc, toUtc) window.
+function listStockMovements(businessId, { stockItemId, fromUtc, toUtc, limit = 200 } = {}) {
+  let q = `SELECT m.*, s.name AS item_name, s.unit FROM stock_movements m
+           JOIN stock_items s ON s.id = m.stock_item_id WHERE m.business_id=?`;
+  const p = [businessId];
+  if (stockItemId) { q += ' AND m.stock_item_id=?'; p.push(stockItemId); }
+  if (fromUtc) { q += ' AND m.created_at >= ?'; p.push(fromUtc); }
+  if (toUtc) { q += ' AND m.created_at < ?'; p.push(toUtc); }
+  q += ' ORDER BY m.created_at DESC, m.id DESC LIMIT ?';
+  p.push(limit);
+  return db.prepare(q).all(...p);
+}
+
+// Per stock item over [fromUtc, toUtc): totals by kind, and the ₹ value of what
+// sales used and what was wasted (at the cost recorded on each movement).
+function stockUsageReport(businessId, { fromUtc, toUtc }) {
+  return db.prepare(`
+    SELECT s.id, s.name, s.unit, s.qty, s.active,
+      COALESCE(SUM(CASE WHEN m.kind IN ('purchase','opening') THEN m.delta END), 0)          AS added,
+      COALESCE(-SUM(CASE WHEN m.kind IN ('sale','sale_return') THEN m.delta END), 0)         AS used,
+      COALESCE(-SUM(CASE WHEN m.kind = 'wastage' THEN m.delta END), 0)                       AS wasted,
+      COALESCE(SUM(CASE WHEN m.kind = 'count' THEN m.delta END), 0)                          AS count_diff,
+      COALESCE(-SUM(CASE WHEN m.kind IN ('sale','sale_return') THEN m.delta * COALESCE(m.unit_cost,0) END), 0) AS used_cost,
+      COALESCE(-SUM(CASE WHEN m.kind = 'wastage' THEN m.delta * COALESCE(m.unit_cost,0) END), 0)             AS wasted_cost,
+      COALESCE(SUM(CASE WHEN m.kind = 'count' THEN m.delta * COALESCE(m.unit_cost,0) END), 0)                AS count_diff_cost
+    FROM stock_movements m JOIN stock_items s ON s.id = m.stock_item_id
+    WHERE m.business_id=? AND m.created_at >= ? AND m.created_at < ?
+    GROUP BY s.id ORDER BY s.name COLLATE NOCASE`).all(businessId, fromUtc, toUtc);
+}
 
 // Same two corrections as getDailyRevenue below: revenue is food actually sold
 // (non-cancelled orders, not payment-confirmed ones — cash sits 'pending' until
@@ -1206,6 +1420,8 @@ Object.assign(module.exports, {
   createOrder, getOrderById, listOrders,
   updateOrderStatus, updateOrderPayment, confirmOrderPayment,
   createInvoice, getInvoiceById, listInvoices, settleInvoice, cancelInvoice,
+  getStockItem, listStockItems, findActiveStockItemByName, createStockItem, updateStockItem, archiveStockItem,
+  adjustStock, getRecipes, setRecipe, deductStockForOrder, restoreStockForOrder, listStockMovements, stockUsageReport,
   getRevenueStats, getDailyRevenue, getWeekdayRevenue, getTopItems, getHourlyTraffic,
 });
 

@@ -2573,6 +2573,7 @@ require('./routes/google')(routeCtx);
 require('./routes/reports')(routeCtx);
 require('./routes/private-pages')(routeCtx);
 require('./routes/invoices')(routeCtx);
+require('./routes/inventory')(routeCtx);
 getGoogleAdapter(); // logs at boot whether Google is mock, live or disabled
 
 // GB5 — 30-min Google review sync scheduler: syncs all connected businesses sequentially with 2 s between them.

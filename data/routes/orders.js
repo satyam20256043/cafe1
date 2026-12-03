@@ -25,6 +25,26 @@ function orderWithIsoTimes(o) {
   return { ...o, created_at: toIsoZ(o.created_at), updated_at: toIsoZ(o.updated_at) };
 }
 
+// Inventory: an order's ingredients leave stock once it reaches the kitchen and
+// come back if it's cancelled. Both are idempotent (orders.stock_deducted), so
+// calling this on every status change is safe. An inventory problem must never
+// fail the order itself, so errors are only logged.
+function syncOrderStock(businessId, orderId, status) {
+  if (!db || !db.deductStockForOrder) return;
+  try {
+    if (status === 'cancelled') {
+      if (db.restoreStockForOrder(orderId)) emitToBranch(businessId, 'stock_changed', { businessId });
+      return;
+    }
+    const low = db.deductStockForOrder(orderId); // null when nothing was due
+    if (!low) return;
+    emitToBranch(businessId, 'stock_changed', { businessId });
+    if (low.length) emitToBranch(businessId, 'stock_low', { businessId, items: low });
+  } catch (e) {
+    console.error('[inventory] stock update failed for order', orderId, e.message);
+  }
+}
+
 // ── Place a new order ─────────────────────────────────────────────────────────
 // POST /api/businesses/:id/orders
 app.post('/api/businesses/:id/orders', async (req, res) => {
@@ -132,6 +152,7 @@ app.post('/api/businesses/:id/orders', async (req, res) => {
     if (couponCheck && couponCheck.valid && db) {
       db.redeemCoupon(businessId, couponCode, order.id, total);
     }
+    if (db) syncOrderStock(businessId, order.id, order.status);
 
     if (db) db.logEvent(businessId, 'order.placed',
       { customerPhone: customerPhone, actor: 'customer', metadata: { orderId: order.id, total, itemCount: validatedItems.length, orderType: orderType || 'dine_in', couponCode: couponCode || null } });
@@ -211,6 +232,7 @@ app.post('/api/businesses/:id/orders/:orderId/status', requireAuth, requireBranc
     }
     previousStatus = existing.status;
     order = db.updateOrderStatus(orderId, status);
+    syncOrderStock(req.params.id, orderId, status);
   } else {
     const orders = getBranchData(req.params.id, 'orders.json') || [];
     order = orders.find(o => o.id === orderId);
@@ -326,6 +348,7 @@ app.post('/api/businesses/:id/orders/:orderId/approve', requireAuth, requireBran
     return res.status(400).json({ error: 'This order is not awaiting approval.' });
   }
   const updated = db.updateOrderStatus(req.params.orderId, 'pending');
+  syncOrderStock(req.params.id, req.params.orderId, 'pending');
   db.logEvent(req.params.id, 'order.approved', {
     customerPhone: updated.customer_phone,
     actor: req.staff ? `staff:${req.staff.id}` : 'staff',
@@ -433,6 +456,7 @@ app.post('/api/businesses/:id/orders/:orderId/verify-payment', (req, res) => {
       razorpayOrderId: razorpay_order_id, razorpayPaymentId: razorpay_payment_id
     });
     db.updateOrderStatus(req.params.orderId, 'confirmed');
+    syncOrderStock(req.params.id, req.params.orderId, 'confirmed');
     const paidOrder = db.getOrderById(req.params.orderId);
     db.logEvent(req.params.id, 'payment.paid', {
       customerPhone: paidOrder?.customer_phone, actor: 'customer',

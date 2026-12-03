@@ -462,6 +462,11 @@ textarea.form-input{resize:vertical;min-height:80px;line-height:1.55}
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><line x1="9" y1="12" x2="15" y2="12"/><line x1="9" y1="16" x2="13" y2="16"/></svg>
       Menu & Pricing
     </button>
+    <button class="nav-item" onclick="showTab('inventory',this)" id="nav-inventory">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/><path d="M12 13v8"/></svg>
+      Inventory
+      <span id="inventory-badge" title="Stock items at or below their reorder level" style="display:none;margin-left:auto;background:#D98A1F;color:#fff;border-radius:10px;font-size:10px;padding:1px 7px;font-weight:700">0</span>
+    </button>
     <div class="nav-section-label">Customers</div>
     <button class="nav-item" onclick="showTab('crm',this)">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87"/><path d="M16 3.13a4 4 0 010 7.75"/></svg>
@@ -764,6 +769,72 @@ textarea.form-input{resize:vertical;min-height:80px;line-height:1.55}
           <div style="font-size:12px;color:#9A8870;margin-top:10px;line-height:1.5">
             Set to <strong>0</strong> to switch the offer off — quiet customers still get the friendly check-in, with no discount.
           </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- INVENTORY -->
+    <div id="tab-inventory" style="display:none">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:14px">
+        <div>
+          <div class="section-heading" style="margin-bottom:2px">Inventory</div>
+          <div class="section-sub" style="margin:0">Ingredients leave stock automatically when an order reaches the kitchen, and come back if it's cancelled.</div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn" onclick="copyReorderList()">📋 Copy reorder list</button>
+          <button class="btn primary" onclick="openInvItemModal(-1)">+ Add stock item</button>
+        </div>
+      </div>
+      <div id="inv-summary" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px"></div>
+
+      <div class="panel" style="margin-bottom:18px">
+        <div class="panel-head" style="flex-wrap:wrap;gap:8px">
+          <div><div class="panel-title">Stock</div></div>
+          <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+            <input id="inv-search" class="input" placeholder="Search…" oninput="renderInventory()" style="font-size:12px;padding:6px 10px;width:150px">
+            <label style="font-size:12.5px;color:#666;display:flex;gap:5px;align-items:center;cursor:pointer"><input type="checkbox" id="inv-low-only" onchange="renderInventory()"> Low stock only</label>
+          </div>
+        </div>
+        <div class="panel-body" style="padding:0;overflow-x:auto">
+          <div id="inv-list"><div style="padding:16px;color:#bbb;text-align:center">Loading stock…</div></div>
+        </div>
+      </div>
+
+      <div class="panel" style="margin-bottom:18px">
+        <div class="panel-head" style="flex-wrap:wrap;gap:8px">
+          <div>
+            <div class="panel-title">Recipes</div>
+            <div style="font-size:12px;color:#9A8870;margin-top:2px" id="inv-recipe-sub">What one serving of each dish uses. Dishes without a recipe don't change stock.</div>
+          </div>
+          <label style="font-size:12.5px;color:#666;display:flex;gap:5px;align-items:center;cursor:pointer"><input type="checkbox" id="inv-norecipe-only" onchange="renderRecipes()"> Without a recipe only</label>
+        </div>
+        <div class="panel-body" style="padding:0;overflow-x:auto">
+          <div id="inv-recipes"></div>
+        </div>
+      </div>
+
+      <div class="panel" style="margin-bottom:18px">
+        <div class="panel-head" style="flex-wrap:wrap;gap:8px">
+          <div><div class="panel-title">Usage report</div></div>
+          <div style="display:flex;gap:6px;align-items:center;font-size:12.5px;color:#666">
+            <input type="date" id="inv-rep-from" class="input" style="font-size:12px;padding:6px 8px" onchange="loadInvReport()">
+            to
+            <input type="date" id="inv-rep-to" class="input" style="font-size:12px;padding:6px 8px" onchange="loadInvReport()">
+          </div>
+        </div>
+        <div class="panel-body" style="padding:0;overflow-x:auto">
+          <div id="inv-report-totals" style="display:flex;gap:8px;flex-wrap:wrap;padding:12px 16px 0"></div>
+          <div id="inv-report"></div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head" style="flex-wrap:wrap;gap:8px">
+          <div><div class="panel-title">Stock history</div></div>
+          <select id="inv-hist-item" class="input" style="font-size:12px;padding:6px 10px" onchange="loadInvHistory()"><option value="">All items</option></select>
+        </div>
+        <div class="panel-body" style="padding:0;overflow-x:auto">
+          <div id="inv-history"></div>
         </div>
       </div>
     </div>
@@ -1885,6 +1956,67 @@ textarea.form-input{resize:vertical;min-height:80px;line-height:1.55}
   </div>
 </div>
 
+<div class="modal-overlay" id="inv-item-modal" onclick="if(event.target===this)closeModal('inv-item-modal')">
+  <div class="modal" style="max-width:440px">
+    <div class="modal-title" id="ii-title">Add stock item</div>
+    <div class="form-group"><label class="form-label">Name</label><input class="form-input" id="ii-name" maxlength="60" placeholder="e.g. Milk, Coffee beans, Takeaway cups"/></div>
+    <div class="form-group">
+      <label class="form-label">Measured by</label>
+      <select class="form-input" id="ii-unit" onchange="iiUnitChanged()">
+        <option value="g">Weight (kg / g)</option><option value="ml">Volume (L / ml)</option><option value="pcs">Pieces</option>
+      </select>
+      <div id="ii-unit-note" style="font-size:11.5px;color:#9A8870;margin-top:4px;display:none">This can't be changed once the item is added, since its recipes and history use it.</div>
+    </div>
+    <div class="form-group" id="ii-qty-group"><label class="form-label">In stock now</label><div id="ii-qty-wrap"></div></div>
+    <div class="form-group"><label class="form-label">Reorder when it falls to</label><div id="ii-reorder-wrap"></div>
+      <div style="font-size:11.5px;color:#9A8870;margin-top:4px">You're alerted when stock reaches this level. Leave at 0 to be alerted only when it runs out.</div></div>
+    <div class="form-group"><label class="form-label">Cost <span style="font-weight:400;color:#999">(optional, for food cost)</span></label>
+      <div style="display:flex;align-items:center;gap:8px"><span style="color:#888">₹</span><input class="form-input" id="ii-cost" type="number" min="0" step="0.01" style="flex:1"/><span id="ii-cost-unit" style="color:#888;font-size:13px;white-space:nowrap">per kg</span></div></div>
+    <div id="ii-error" style="display:none;border-radius:9px;padding:10px 12px;margin-bottom:12px;font-size:13px;background:#fdecea;color:#c0392b"></div>
+    <div class="modal-actions">
+      <button class="btn" id="ii-delete" style="margin-right:auto;color:#c0392b;display:none" onclick="deleteInvItem()">Remove</button>
+      <button class="btn" onclick="closeModal('inv-item-modal')">Cancel</button>
+      <button class="btn primary" id="ii-save" onclick="saveInvItem()">Save</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="inv-adjust-modal" onclick="if(event.target===this)closeModal('inv-adjust-modal')">
+  <div class="modal" style="max-width:420px">
+    <div class="modal-title" id="ia-title">Stock purchase</div>
+    <div id="ia-current" style="font-size:13px;color:#888;margin-bottom:12px"></div>
+    <div class="form-group"><label class="form-label" id="ia-qty-label">Quantity received</label><div id="ia-qty-wrap"></div>
+      <div id="ia-diff" style="font-size:12.5px;margin-top:6px"></div></div>
+    <div class="form-group" id="ia-cost-group"><label class="form-label">Amount paid <span style="font-weight:400;color:#999">(optional)</span></label>
+      <div style="display:flex;align-items:center;gap:8px"><span style="color:#888">₹</span><input class="form-input" id="ia-cost" type="number" min="0" step="0.01" oninput="iaUpdate()" style="flex:1"/></div>
+      <label style="font-size:12.5px;color:#666;display:flex;gap:6px;align-items:center;margin-top:8px;cursor:pointer"><input type="checkbox" id="ia-expense" checked> Also add to Expenses (Ingredients)</label></div>
+    <div class="form-group"><label class="form-label" id="ia-note-label">Note</label><input class="form-input" id="ia-note" maxlength="120"/></div>
+    <div id="ia-error" style="display:none;border-radius:9px;padding:10px 12px;margin-bottom:12px;font-size:13px;background:#fdecea;color:#c0392b"></div>
+    <div class="modal-actions">
+      <button class="btn" onclick="closeModal('inv-adjust-modal')">Cancel</button>
+      <button class="btn primary" id="ia-save" onclick="saveInvAdjust()">Save</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="inv-recipe-modal" onclick="if(event.target===this)closeModal('inv-recipe-modal')">
+  <div class="modal" style="max-width:520px">
+    <div class="modal-title" id="ir-title">Recipe</div>
+    <div style="font-size:12.5px;color:#9A8870;margin:-4px 0 12px">How much one serving uses. Every time this dish is ordered, stock goes down by this much.</div>
+    <div id="ir-lines"></div>
+    <button class="btn sm" id="ir-add" onclick="irAddLine()" style="margin:4px 0 14px">+ Add ingredient</button>
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:10px 14px;background:var(--cream);border-radius:9px;margin-bottom:14px">
+      <span style="font-size:13px;color:#888">Food cost per serving</span>
+      <span style="font-size:15px;font-weight:700;color:var(--espresso)" id="ir-cost">₹0</span>
+    </div>
+    <div id="ir-error" style="display:none;border-radius:9px;padding:10px 12px;margin-bottom:12px;font-size:13px;background:#fdecea;color:#c0392b"></div>
+    <div class="modal-actions">
+      <button class="btn" onclick="closeModal('inv-recipe-modal')">Cancel</button>
+      <button class="btn primary" id="ir-save" onclick="saveRecipe()">Save recipe</button>
+    </div>
+  </div>
+</div>
+
 <div class="modal-overlay" id="feedback-modal" onclick="if(event.target===this)closeFeedbackModal()">
   <div class="modal" style="max-width:420px">
     <div class="modal-title">⭐ Rate This Order</div>
@@ -2108,7 +2240,7 @@ function skelBlock(rows){
 }
 
 // Tab navigation
-const TABS=['overview','reservations','menu','crm','chats','feedback','campaigns','offers','simulator','orders','loyalty','settings','clients','expenses','qrcodes','datasheet'];
+const TABS=['overview','reservations','menu','inventory','crm','chats','feedback','campaigns','offers','simulator','orders','loyalty','settings','clients','expenses','qrcodes','datasheet'];
 function showTab(id, el){
   TABS.forEach(t=>{ const el=document.getElementById('tab-'+t); if(el) el.style.display=t===id?'block':'none'; });
   document.querySelectorAll('.nav-item').forEach(n=>n.classList.remove('active'));
@@ -2125,6 +2257,7 @@ function showTab(id, el){
   else if(id==='campaigns') loadGooglePosts();
   else if(id==='offers') loadOffers();
   else if(id==='menu') loadMenu();
+  else if(id==='inventory') loadInventory();
   else if(id==='settings') loadSettings();
   else if(id==='orders') loadOrders();
   else if(id==='loyalty') loadLoyalty();
@@ -5346,6 +5479,451 @@ function printTestBill() {
     address: v('bil-address') || (business && business.location) || '', gstin: v('bil-gstin').toUpperCase(), fssai: v('bil-fssai'), footer: v('bil-footer'),
   });
 }
+
+// ════════════════════════════════ INVENTORY ═════════════════════════════════════
+// Stock items, recipes, purchases / wastage / counts, usage report and history
+// (data/routes/inventory.js). Quantities are kept in g, ml or pcs and shown as
+// kg / L when large. Handlers take indexes into _inv.items / _invMenu, never names.
+const INV_UNITS = {
+  g:   { big: 'kg', small: 'g',   per: 'kg' },
+  ml:  { big: 'L',  small: 'ml',  per: 'L' },
+  pcs: { big: null, small: 'pcs', per: 'pc' },
+};
+const INV_KIND = { opening: 'Opening stock', purchase: 'Purchase', sale: 'Order', sale_return: 'Order cancelled', wastage: 'Wastage', count: 'Count correction' };
+// Open modals remember ids, not indexes: a live refresh can reorder the lists.
+let _inv = { items: [], recipes: {} }, _invMenu = [], _iiId = null, _iaId = null, _iaKind = '', _irMenuId = null, _irLines = [];
+const invItemById = id => _inv.items.find(x => x.id === id);
+const invDishById = id => _invMenu.find(m => String(m.id) === id);
+
+const invNum = n => (Number(n) || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+const invUnit = unit => INV_UNITS[unit] || INV_UNITS.pcs;
+function invQty(q, unit) {
+  const u = invUnit(unit);
+  return u.big && Math.abs(q) >= 1000 ? invNum(q / 1000) + ' ' + u.big : invNum(q) + ' ' + u.small;
+}
+function invCost(costPerUnit, unit) { // ₹ per base unit → "₹X/kg"
+  const u = invUnit(unit);
+  return rupees(costPerUnit * (u.big ? 1000 : 1)) + '/' + u.per;
+}
+const invIsLow = s => s.qty <= 0 || (s.reorder_level > 0 && s.qty <= s.reorder_level);
+
+// A number input with a kg/g (or L/ml) picker. Read it back with invReadQty(id).
+function invQtyInput(id, unit, value, oninput) {
+  const u = invUnit(unit);
+  const big = !!u.big && (value == null || value === 0 || Math.abs(value) >= 1000);
+  const shown = value == null ? '' : Number((big ? value / 1000 : value).toFixed(3));
+  const on = oninput ? ' oninput="' + oninput + '"' : '';
+  return '<div style="display:flex;gap:8px"><input class="form-input" id="' + id + '" type="number" min="0" step="any" value="' + shown + '"' + on + ' style="flex:1"/>' +
+    (u.big ? '<select class="form-input" id="' + id + '-u" style="width:84px"' + (oninput ? ' onchange="' + oninput + '"' : '') + '>' +
+        '<option value="1000"' + (big ? ' selected' : '') + '>' + u.big + '</option><option value="1"' + (big ? '' : ' selected') + '>' + u.small + '</option></select>'
+      : '<span style="align-self:center;color:#888;font-size:13px">' + u.small + '</span>') + '</div>';
+}
+function invReadQty(id) {
+  const raw = document.getElementById(id).value.trim();
+  if (raw === '') return null;
+  const sel = document.getElementById(id + '-u');
+  return Number(raw) * (sel ? Number(sel.value) : 1);
+}
+
+async function invApi(method, path, body) {
+  const r = await fetch('/api/businesses/' + branchId + '/inventory' + path, {
+    method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined,
+  });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
+  return d;
+}
+function invShowError(id, msg) {
+  const el = document.getElementById(id);
+  el.textContent = msg || '';
+  el.style.display = msg ? 'block' : 'none';
+}
+
+async function loadInventory() {
+  const from = document.getElementById('inv-rep-from'), to = document.getElementById('inv-rep-to');
+  if (!from.value) from.value = localDateStr(new Date());
+  if (!to.value) to.value = from.value;
+  try {
+    const [inv, menu] = await Promise.all([
+      invApi('GET', ''),
+      fetch('/api/businesses/' + branchId + '/menu').then(r => (r.ok ? r.json() : [])),
+    ]);
+    _inv = inv;
+    _invMenu = Array.isArray(menu) ? menu : [];
+    renderInventory();
+    renderRecipes();
+    fillInvHistoryItems();
+  } catch (e) {
+    console.error('[loadInventory]', e);
+    document.getElementById('inv-list').innerHTML = '<div style="padding:16px;color:#c0392b;font-size:13px">' + esc(friendly(e)) + '</div>';
+  }
+  loadInvReport();
+  loadInvHistory();
+}
+
+function updateInvBadge() {
+  const n = _inv.items.filter(invIsLow).length;
+  const badge = document.getElementById('inventory-badge');
+  if (badge) { badge.textContent = n; badge.style.display = n ? 'inline' : 'none'; }
+}
+
+const INV_TH = 'style="text-align:left;padding:8px 10px;font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:#999;border-bottom:1px solid var(--border);white-space:nowrap"';
+const INV_TD = 'style="padding:9px 10px;border-bottom:1px solid var(--border);vertical-align:top;font-size:13px"';
+const invChip = (label, val, color) => '<div style="padding:8px 12px;background:var(--cream,#faf6f1);border-radius:9px;font-size:12px;color:#888">' +
+  label + '<div style="font-size:16px;font-weight:700;color:' + (color || 'var(--espresso)') + '">' + val + '</div></div>';
+
+function renderInventory() {
+  const items = _inv.items;
+  updateInvBadge();
+  const low = items.filter(invIsLow), out = items.filter(s => s.qty <= 0);
+  const value = items.reduce((t, s) => t + Math.max(0, s.qty) * s.cost_per_unit, 0);
+  document.getElementById('inv-summary').innerHTML = items.length
+    ? invChip('Stock items', items.length) + invChip('Low stock', low.length, low.length ? '#B7791F' : '') +
+      invChip('Out of stock', out.length, out.length ? '#c0392b' : '') + (value > 0 ? invChip('Stock value', rupees(Math.round(value))) : '')
+    : '';
+  const list = document.getElementById('inv-list');
+  if (!items.length) {
+    list.innerHTML = '<div style="padding:18px 16px;color:#888;font-size:13px;line-height:1.6">No stock items yet. Add what you buy and use up: milk, coffee beans, bread, takeaway cups…<br>' +
+      'Then give each dish a recipe below, and stock goes down by itself as orders come in.</div>';
+    return;
+  }
+  const q = document.getElementById('inv-search').value.trim().toLowerCase();
+  const lowOnly = document.getElementById('inv-low-only').checked;
+  const rows = items.map((s, i) => ({ s, i })).filter(({ s }) => (!q || s.name.toLowerCase().includes(q)) && (!lowOnly || invIsLow(s)));
+  if (!rows.length) { list.innerHTML = '<div style="padding:16px;color:#bbb;font-size:13px">Nothing matches.</div>'; return; }
+  list.innerHTML = '<table style="width:100%;border-collapse:collapse"><thead><tr>' +
+    '<th ' + INV_TH + '>Item</th><th ' + INV_TH + '>In stock</th><th ' + INV_TH + '>Reorder at</th><th ' + INV_TH + '>Cost</th></tr></thead><tbody>' +
+    rows.map(({ s, i }) => {
+      const state = s.qty <= 0 ? ['Out', '#c0392b'] : invIsLow(s) ? ['Low', '#B7791F'] : null;
+      const tag = state ? ' <span style="font-size:10.5px;font-weight:700;color:#fff;background:' + state[1] + ';border-radius:8px;padding:1px 7px">' + state[0] + '</span>' : '';
+      const btn = (label, call, style) => '<button class="status-btn"' + (style ? ' style="' + style + '"' : '') + ' onclick="' + call + '">' + label + '</button>';
+      // Figures on one line, actions on their own line below, so phones don't squeeze the buttons.
+      const top = INV_TD.replace('border-bottom:1px solid var(--border);', 'padding-bottom:4px;');
+      return '<tr><td ' + top + '><b>' + esc(s.name) + '</b>' + tag +
+        '<div style="font-size:11.5px;color:#999">' + (s.used_in ? 'In ' + s.used_in + ' recipe' + (s.used_in > 1 ? 's' : '') : 'Not in any recipe') + '</div></td>' +
+        '<td ' + top + '><b style="color:' + (state ? state[1] : 'inherit') + '">' + invQty(s.qty, s.unit) + '</b></td>' +
+        '<td ' + top + '>' + (s.reorder_level > 0 ? invQty(s.reorder_level, s.unit) : '<span style="color:#bbb">—</span>') + '</td>' +
+        '<td ' + top + '>' + (s.cost_per_unit > 0 ? invCost(s.cost_per_unit, s.unit) : '<span style="color:#bbb">—</span>') + '</td></tr>' +
+        '<tr><td colspan="4" style="padding:0 10px 10px;border-bottom:1px solid var(--border)"><div class="status-btns" style="margin:0;flex-wrap:wrap">' +
+          btn('+ Purchase', 'openInvAdjust(' + i + ',\'purchase\')', 'color:#2d7a2d;border-color:#c6e6c6') +
+          btn('Wastage', 'openInvAdjust(' + i + ',\'wastage\')') + btn('Count', 'openInvAdjust(' + i + ',\'count\')') +
+          btn('Edit', 'openInvItemModal(' + i + ')') + btn('History', 'showInvHistoryFor(' + i + ')') +
+        '</div></td></tr>';
+    }).join('') + '</tbody></table>';
+}
+
+// ── Recipes ──
+function invRecipeCost(lines) {
+  return (lines || []).reduce((t, l) => {
+    const s = _inv.items.find(x => x.id === (l.stock_item_id || l.id));
+    return t + (s ? (Number(l.qty) || 0) * s.cost_per_unit : 0);
+  }, 0);
+}
+function invDishPrice(m) { return (Number(m.price) || 0) * (1 - (Number(m.discount) || 0) / 100); }
+function invCostPct(cost, price) {
+  if (!(cost > 0) || !(price > 0)) return '';
+  const pct = cost / price * 100;
+  const color = pct <= 30 ? 'var(--sage)' : pct <= 40 ? '#B7791F' : '#c0392b';
+  return ' <span style="color:' + color + ';font-weight:600">' + Math.round(pct) + '%</span>';
+}
+function renderRecipes() {
+  const el = document.getElementById('inv-recipes');
+  if (!_invMenu.length) { el.innerHTML = '<div style="padding:16px;color:#888;font-size:13px">Your menu is empty. Add dishes in Menu &amp; Pricing first.</div>'; return; }
+  const recipeOf = m => _inv.recipes[String(m.id)] || [];
+  const done = _invMenu.filter(m => recipeOf(m).length).length;
+  document.getElementById('inv-recipe-sub').textContent =
+    done + ' of ' + _invMenu.length + ' dishes have a recipe. Dishes without one don\'t change stock.';
+  const only = document.getElementById('inv-norecipe-only').checked;
+  const rows = _invMenu.map((m, i) => ({ m, i })).filter(({ m }) => !only || !recipeOf(m).length);
+  if (!rows.length) { el.innerHTML = '<div style="padding:16px;color:var(--sage);font-size:13px">Every dish has a recipe. 👍</div>'; return; }
+  el.innerHTML = '<table style="width:100%;border-collapse:collapse"><thead><tr><th ' + INV_TH + '>Dish</th><th ' + INV_TH + '>One serving uses</th>' +
+    '<th ' + INV_TH + '>Food cost</th></tr></thead><tbody>' +
+    rows.map(({ m, i }) => {
+      const lines = recipeOf(m);
+      const uses = lines.map(l => {
+        const s = _inv.items.find(x => x.id === l.stock_item_id);
+        return s ? esc(s.name) + ' ' + invNum(l.qty) + ' ' + invUnit(s.unit).small : '';
+      }).filter(Boolean).join(' · ');
+      const cost = invRecipeCost(lines);
+      return '<tr><td ' + INV_TD + '><b>' + esc(m.name) + '</b><div style="font-size:11.5px;color:#999">' + esc(m.category || '') + ' · ' + rupees(invDishPrice(m)) + '</div>' +
+        '<button class="status-btn" style="margin-top:6px;white-space:nowrap" onclick="openRecipeModal(' + i + ')">' + (lines.length ? 'Edit recipe' : '+ Add recipe') + '</button></td>' +
+        '<td ' + INV_TD + '>' + (uses || '<span style="color:#bbb">No recipe</span>') + '</td>' +
+        '<td ' + INV_TD + '>' + (cost > 0 ? rupees(cost) + invCostPct(cost, invDishPrice(m)) : '<span style="color:#bbb">—</span>') + '</td></tr>';
+    }).join('') + '</tbody></table>';
+}
+
+function openRecipeModal(menuIdx) {
+  const m = _invMenu[menuIdx];
+  if (!m) return;
+  if (!_inv.items.length) { toast('Add your stock items first (+ Add stock item), then build recipes from them.', 'error'); return; }
+  _irMenuId = String(m.id);
+  _irLines = (_inv.recipes[String(m.id)] || []).map(l => ({ id: l.stock_item_id, qty: l.qty }));
+  if (!_irLines.length) _irLines.push({ id: '', qty: '' });
+  document.getElementById('ir-title').textContent = 'Recipe: ' + m.name;
+  invShowError('ir-error', '');
+  renderIrLines();
+  document.getElementById('inv-recipe-modal').classList.add('open');
+}
+function renderIrLines() {
+  const opts = sel => '<option value="">Choose an item…</option>' +
+    _inv.items.map(s => '<option value="' + esc(s.id) + '"' + (s.id === sel ? ' selected' : '') + '>' + esc(s.name) + '</option>').join('');
+  document.getElementById('ir-lines').innerHTML = _irLines.map((l, i) => {
+    const s = _inv.items.find(x => x.id === l.id);
+    return '<div style="display:flex;gap:8px;align-items:center;margin-bottom:8px">' +
+      '<select class="form-input" style="flex:1;min-width:0" onchange="irSet(' + i + ',\'id\',this.value)">' + opts(l.id) + '</select>' +
+      '<input class="form-input" type="number" min="0" step="any" placeholder="Qty" style="width:90px" value="' + (l.qty === '' ? '' : esc(l.qty)) + '" oninput="irSet(' + i + ',\'qty\',this.value)"/>' +
+      '<span style="width:32px;color:#888;font-size:13px">' + (s ? invUnit(s.unit).small : '') + '</span>' +
+      '<button class="btn sm" title="Remove" onclick="irRemove(' + i + ')">✕</button></div>';
+  }).join('');
+  irCost();
+}
+function irSet(i, key, value) {
+  if (!_irLines[i]) return;
+  _irLines[i][key] = value;
+  if (key === 'id') renderIrLines(); else irCost();
+}
+function irAddLine() { _irLines.push({ id: '', qty: '' }); renderIrLines(); }
+function irRemove(i) { _irLines.splice(i, 1); if (!_irLines.length) _irLines.push({ id: '', qty: '' }); renderIrLines(); }
+function irCost() {
+  const m = invDishById(_irMenuId);
+  const cost = invRecipeCost(_irLines);
+  const price = m ? invDishPrice(m) : 0;
+  document.getElementById('ir-cost').innerHTML = rupees(cost) + (cost > 0 && price > 0 ? ' <span style="font-weight:400;color:#888;font-size:12px">of ' + rupees(price) + '</span>' + invCostPct(cost, price) : '');
+}
+async function saveRecipe() {
+  const m = invDishById(_irMenuId);
+  if (!m) return;
+  const filled = _irLines.filter(l => l.id || String(l.qty).trim() !== '');
+  for (const l of filled) {
+    const s = _inv.items.find(x => x.id === l.id);
+    if (!s) { invShowError('ir-error', 'Choose an item for every line, or remove the empty line.'); return; }
+    if (!(Number(l.qty) > 0)) { invShowError('ir-error', 'Enter how much ' + s.name + ' one serving uses.'); return; }
+  }
+  const btn = document.getElementById('ir-save');
+  btn.disabled = true;
+  try {
+    await invApi('PUT', '/recipes/' + encodeURIComponent(m.id), { lines: filled.map(l => ({ stockItemId: l.id, qty: Number(l.qty) })) });
+    closeModal('inv-recipe-modal');
+    toast(filled.length ? '✓ Recipe saved for ' + m.name : 'Recipe removed for ' + m.name, 'success');
+    loadInventory();
+  } catch (e) { invShowError('ir-error', friendly(e)); }
+  finally { btn.disabled = false; }
+}
+
+// ── Add / edit a stock item ──
+function openInvItemModal(idx) {
+  const s = _inv.items[idx];
+  _iiId = s ? s.id : null;
+  document.getElementById('ii-title').textContent = s ? 'Edit ' + s.name : 'Add stock item';
+  document.getElementById('ii-name').value = s ? s.name : '';
+  const unitSel = document.getElementById('ii-unit');
+  unitSel.value = s ? s.unit : 'g';
+  unitSel.disabled = !!s;
+  document.getElementById('ii-unit-note').style.display = s ? 'block' : 'none';
+  document.getElementById('ii-qty-group').style.display = s ? 'none' : 'block';
+  document.getElementById('ii-delete').style.display = s ? 'inline-block' : 'none';
+  const f = s && invUnit(s.unit).big ? 1000 : 1;
+  document.getElementById('ii-cost').value = s && s.cost_per_unit > 0 ? Number((s.cost_per_unit * f).toFixed(2)) : '';
+  invShowError('ii-error', '');
+  iiUnitChanged();
+  document.getElementById('inv-item-modal').classList.add('open');
+  document.getElementById('ii-name').focus();
+}
+function iiUnitChanged() {
+  const s = invItemById(_iiId);
+  const unit = document.getElementById('ii-unit').value;
+  document.getElementById('ii-qty-wrap').innerHTML = invQtyInput('ii-qty', unit, null);
+  document.getElementById('ii-reorder-wrap').innerHTML = invQtyInput('ii-reorder', unit, s ? s.reorder_level : null);
+  document.getElementById('ii-cost-unit').textContent = 'per ' + invUnit(unit).per;
+}
+async function saveInvItem() {
+  const s = invItemById(_iiId);
+  const unit = document.getElementById('ii-unit').value;
+  const costRaw = document.getElementById('ii-cost').value.trim();
+  const body = {
+    name: document.getElementById('ii-name').value.trim(),
+    reorderLevel: invReadQty('ii-reorder') || 0,
+    costPerUnit: costRaw === '' ? 0 : Number(costRaw) / (invUnit(unit).big ? 1000 : 1),
+  };
+  if (!body.name) { invShowError('ii-error', 'Give the item a name.'); return; }
+  const btn = document.getElementById('ii-save');
+  btn.disabled = true;
+  try {
+    if (s) await invApi('PUT', '/items/' + encodeURIComponent(s.id), body);
+    else await invApi('POST', '/items', { ...body, unit, qty: invReadQty('ii-qty') || 0 });
+    closeModal('inv-item-modal');
+    toast('✓ ' + body.name + (s ? ' updated' : ' added'), 'success');
+    loadInventory();
+  } catch (e) { invShowError('ii-error', friendly(e)); }
+  finally { btn.disabled = false; }
+}
+async function deleteInvItem() {
+  const s = invItemById(_iiId);
+  if (!s) return;
+  const inRecipes = s.used_in ? ' It will also be taken out of ' + s.used_in + ' recipe' + (s.used_in > 1 ? 's' : '') + '.' : '';
+  if (!confirm('Remove ' + s.name + ' from your stock list?' + inRecipes + ' Its history is kept.')) return;
+  try {
+    await invApi('DELETE', '/items/' + encodeURIComponent(s.id));
+    closeModal('inv-item-modal');
+    toast(s.name + ' removed', 'success');
+    loadInventory();
+  } catch (e) { invShowError('ii-error', friendly(e)); }
+}
+
+// ── Purchase / wastage / count ──
+function openInvAdjust(idx, kind) {
+  const s = _inv.items[idx];
+  if (!s) return;
+  _iaId = s.id; _iaKind = kind;
+  const T = {
+    purchase: ['Stock purchase', 'Quantity received', 'Note (optional)', 'e.g. supplier or bill no.'],
+    wastage:  ['Record wastage', 'Quantity wasted', 'Reason', 'e.g. spilled, expired, burnt'],
+    count:    ['Physical count', 'Counted on the shelf', 'Note (optional)', ''],
+  }[kind];
+  document.getElementById('ia-title').textContent = T[0] + ' · ' + s.name;
+  document.getElementById('ia-current').textContent = (kind === 'count' ? 'The system says ' : 'In stock now: ') + invQty(s.qty, s.unit);
+  document.getElementById('ia-qty-label').textContent = T[1];
+  document.getElementById('ia-qty-wrap').innerHTML = invQtyInput('ia-qty', s.unit, null, 'iaUpdate()');
+  document.getElementById('ia-cost-group').style.display = kind === 'purchase' ? 'block' : 'none';
+  document.getElementById('ia-cost').value = '';
+  document.getElementById('ia-expense').checked = true;
+  document.getElementById('ia-note-label').textContent = T[2];
+  const note = document.getElementById('ia-note');
+  note.value = ''; note.placeholder = T[3];
+  invShowError('ia-error', '');
+  iaUpdate();
+  document.getElementById('inv-adjust-modal').classList.add('open');
+  document.getElementById('ia-qty').focus();
+}
+function iaUpdate() {
+  const s = invItemById(_iaId);
+  const el = document.getElementById('ia-diff');
+  const q = s ? invReadQty('ia-qty') : null;
+  el.style.color = '#888';
+  if (q == null || !s) { el.textContent = ''; return; }
+  if (_iaKind === 'count') {
+    const d = Math.round((q - s.qty) * 1000) / 1000;
+    el.style.color = d < 0 ? '#c0392b' : d > 0 ? 'var(--sage)' : '#888';
+    el.textContent = !d ? 'Matches the system.' : 'Difference: ' + (d > 0 ? '+' : '−') + invQty(Math.abs(d), s.unit) +
+      (s.cost_per_unit > 0 ? ' (' + rupees(Math.abs(d) * s.cost_per_unit) + ')' : '');
+  } else if (_iaKind === 'purchase') {
+    const cost = Number(document.getElementById('ia-cost').value) || 0;
+    el.textContent = q > 0 && cost > 0 ? 'Works out to ' + invCost(cost / q, s.unit) : '';
+  } else {
+    el.textContent = q > 0 && s.cost_per_unit > 0 ? 'Worth about ' + rupees(q * s.cost_per_unit) : '';
+  }
+}
+async function saveInvAdjust() {
+  const s = invItemById(_iaId);
+  if (!s) return;
+  const qty = invReadQty('ia-qty');
+  if (qty == null) { invShowError('ia-error', 'Enter an amount.'); return; }
+  const cost = document.getElementById('ia-cost').value.trim();
+  const btn = document.getElementById('ia-save');
+  btn.disabled = true;
+  try {
+    await invApi('POST', '/items/' + encodeURIComponent(s.id) + '/adjust', {
+      kind: _iaKind, qty, note: document.getElementById('ia-note').value.trim(),
+      totalCost: _iaKind === 'purchase' && cost !== '' ? Number(cost) : undefined,
+      logExpense: _iaKind === 'purchase' && document.getElementById('ia-expense').checked,
+    });
+    closeModal('inv-adjust-modal');
+    toast('✓ ' + s.name + ' updated', 'success');
+    loadInventory();
+  } catch (e) { invShowError('ia-error', friendly(e)); }
+  finally { btn.disabled = false; }
+}
+
+// ── Usage report & history ──
+async function loadInvReport() {
+  const from = document.getElementById('inv-rep-from').value, to = document.getElementById('inv-rep-to').value;
+  const el = document.getElementById('inv-report'), tot = document.getElementById('inv-report-totals');
+  try {
+    const d = await invApi('GET', '/usage?from=' + encodeURIComponent(from) + '&to=' + encodeURIComponent(to));
+    const t = d.totals || {};
+    const diff = t.countDiffCost || 0;
+    tot.innerHTML = d.rows.length
+      ? invChip('Ingredients used in orders', rupees(t.usedCost)) + invChip('Wastage', rupees(t.wastedCost), t.wastedCost > 0 ? '#c0392b' : '') +
+        (diff ? invChip(diff < 0 ? 'Missing at count' : 'Extra at count', rupees(Math.abs(diff)), diff < 0 ? '#c0392b' : 'var(--sage)') : '')
+      : '';
+    if (!d.rows.length) { el.innerHTML = '<div style="padding:16px;color:#bbb;font-size:13px">No stock changes in this period.</div>'; return; }
+    const signed = (n, unit) => (n > 0 ? '+' : n < 0 ? '−' : '') + invQty(Math.abs(n), unit);
+    el.innerHTML = '<table style="width:100%;border-collapse:collapse;margin-top:8px"><thead><tr><th ' + INV_TH + '>Item</th><th ' + INV_TH + '>Added</th>' +
+      '<th ' + INV_TH + '>Used in orders</th><th ' + INV_TH + '>Wasted</th><th ' + INV_TH + '>Count difference</th><th ' + INV_TH + '>Cost used</th></tr></thead><tbody>' +
+      d.rows.map(r => '<tr><td ' + INV_TD + '><b>' + esc(r.name) + '</b>' + (r.active ? '' : ' <span style="color:#999;font-size:11px">(removed)</span>') + '</td>' +
+        '<td ' + INV_TD + '>' + (r.added ? invQty(r.added, r.unit) : '—') + '</td>' +
+        '<td ' + INV_TD + '>' + (r.used ? invQty(r.used, r.unit) : '—') + '</td>' +
+        '<td ' + INV_TD + '>' + (r.wasted ? '<span style="color:#c0392b">' + invQty(r.wasted, r.unit) + '</span>' : '—') + '</td>' +
+        '<td ' + INV_TD + '>' + (r.count_diff ? '<span style="color:' + (r.count_diff < 0 ? '#c0392b' : 'var(--sage)') + '">' + signed(r.count_diff, r.unit) + '</span>' : '—') + '</td>' +
+        '<td ' + INV_TD + '>' + (r.used_cost ? rupees(r.used_cost) : '—') + '</td></tr>').join('') + '</tbody></table>';
+  } catch (e) {
+    tot.innerHTML = '';
+    el.innerHTML = '<div style="padding:16px;color:#c0392b;font-size:13px">' + esc(friendly(e)) + '</div>';
+  }
+}
+function fillInvHistoryItems() {
+  const sel = document.getElementById('inv-hist-item');
+  const cur = sel.value;
+  sel.innerHTML = '<option value="">All items</option>' + _inv.items.map(s => '<option value="' + esc(s.id) + '">' + esc(s.name) + '</option>').join('');
+  sel.value = _inv.items.some(s => s.id === cur) ? cur : '';
+}
+function showInvHistoryFor(idx) {
+  const s = _inv.items[idx];
+  if (!s) return;
+  document.getElementById('inv-hist-item').value = s.id;
+  loadInvHistory();
+  document.getElementById('inv-history').scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+async function loadInvHistory() {
+  const el = document.getElementById('inv-history');
+  const itemId = document.getElementById('inv-hist-item').value;
+  try {
+    const rows = await invApi('GET', '/movements?limit=100' + (itemId ? '&itemId=' + encodeURIComponent(itemId) : ''));
+    if (!rows.length) { el.innerHTML = '<div style="padding:16px;color:#bbb;font-size:13px">No stock changes yet.</div>'; return; }
+    el.innerHTML = '<table style="width:100%;border-collapse:collapse"><thead><tr><th ' + INV_TH + '>When</th><th ' + INV_TH + '>Item</th>' +
+      '<th ' + INV_TH + '>Change</th><th ' + INV_TH + '>After</th><th ' + INV_TH + '>What</th></tr></thead><tbody>' +
+      rows.map(m => {
+        const when = new Date(m.created_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+        const what = esc(INV_KIND[m.kind] || m.kind) + (m.order_id ? ' #' + esc(String(m.order_id).slice(-6).toUpperCase()) : '') +
+          (m.note ? '<div style="font-size:11.5px;color:#999">' + esc(m.note) + '</div>' : '') +
+          (m.created_by ? '<div style="font-size:11.5px;color:#999">by ' + esc(m.created_by) + '</div>' : '');
+        return '<tr><td ' + INV_TD + '>' + when + '</td><td ' + INV_TD + '>' + esc(m.item_name) + '</td>' +
+          '<td ' + INV_TD + '><b style="color:' + (m.delta < 0 ? '#c0392b' : 'var(--sage)') + '">' + (m.delta > 0 ? '+' : m.delta < 0 ? '−' : '') + invQty(Math.abs(m.delta), m.unit) + '</b></td>' +
+          '<td ' + INV_TD + '>' + invQty(m.qty_after, m.unit) + '</td><td ' + INV_TD + '>' + what + '</td></tr>';
+      }).join('') + '</tbody></table>';
+  } catch (e) { el.innerHTML = '<div style="padding:16px;color:#c0392b;font-size:13px">' + esc(friendly(e)) + '</div>'; }
+}
+
+function copyReorderList() {
+  const low = _inv.items.filter(invIsLow);
+  if (!_inv.items.length) { toast('Add your stock items first', 'error'); return; }
+  if (!low.length) { toast('Nothing is low right now 👍', 'success'); return; }
+  const text = 'Reorder list · ' + ((business && business.name) || '') + ' · ' + new Date().toLocaleDateString('en-IN') + '\n' +
+    low.map(s => '• ' + s.name + ': ' + invQty(s.qty, s.unit) + ' left' + (s.reorder_level > 0 ? ' (reorder at ' + invQty(s.reorder_level, s.unit) + ')' : '')).join('\n');
+  const done = () => toast('📋 Reorder list copied (' + low.length + ' item' + (low.length > 1 ? 's' : '') + '). Paste it to your supplier.', 'success');
+  if (navigator.clipboard) navigator.clipboard.writeText(text).then(done).catch(() => prompt('Copy this list:', text));
+  else prompt('Copy this list:', text);
+}
+
+// Live: refresh after any stock change (orders, another device), and warn when
+// something runs low. The badge is kept current even when the tab is closed.
+let _invReloadTimer = null;
+async function refreshInvBadge() {
+  try { _inv = await invApi('GET', ''); updateInvBadge(); } catch (e) { /* not signed in yet, or offline */ }
+}
+socket.on('stock_changed', d => {
+  if (!d || d.businessId !== branchId) return;
+  clearTimeout(_invReloadTimer);
+  _invReloadTimer = setTimeout(() => {
+    const tab = document.getElementById('tab-inventory');
+    if (tab && tab.style.display !== 'none') loadInventory(); else refreshInvBadge();
+  }, 800);
+});
+socket.on('stock_low', d => {
+  if (!d || d.businessId !== branchId || !Array.isArray(d.items)) return;
+  d.items.forEach(s => toast('⚠️ ' + s.name + (s.qty <= 0 ? ' has run out' : ' is running low: ' + invQty(s.qty, s.unit) + ' left'), 'error'));
+});
+refreshInvBadge();
 
 // ════════════════════════════════ POST-ORDER FEEDBACK ═══════════════════════════
 let _fbOrderId = null, _fbRating = 5;
