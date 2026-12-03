@@ -2534,7 +2534,7 @@ const routeCtx = {
   emitToBranch, runAutoPilotCampaign, getLoyaltyTier,
   loadGrowthSuggestion, saveGrowthSuggestion, computeGrowthSuggestion, runWeeklyGrowthSuggestions,
   runTrialReminders,
-  sendWhatsAppToCustomer, getWaConfig, writeWaConfig, getRazorpayConfig, getLoyaltySettings, getDeliverySettings, GEMINI_MODEL,
+  sendWhatsAppToCustomer, getWaConfig, writeWaConfig, getRazorpayConfig, getLoyaltySettings, getDeliverySettings, getBillingSettings, GEMINI_MODEL,
   getFollowUpOfferPct, messageCustomer,
   startKnowledgeInterview, SUGGESTED_KNOWLEDGE_QUESTIONS,
   waweb, startQrClientForBranch, qrBulkBlocked,
@@ -2572,6 +2572,7 @@ require('./routes/wa-qr')(routeCtx);
 require('./routes/google')(routeCtx);
 require('./routes/reports')(routeCtx);
 require('./routes/private-pages')(routeCtx);
+require('./routes/invoices')(routeCtx);
 getGoogleAdapter(); // logs at boot whether Google is mock, live or disabled
 
 // GB5 — 30-min Google review sync scheduler: syncs all connected businesses sequentially with 2 s between them.
@@ -2807,6 +2808,30 @@ function getDeliverySettings(branchId) {
     const s = getBranchData(branchId, 'branch-settings.json');
     if (!s || Array.isArray(s)) return defaults;
     return { ...defaults, ...(s.delivery || {}) };
+  } catch (e) { return defaults; }
+}
+
+// Billing & GST settings (Settings → Billing & GST) — same contract as above:
+// always a complete object, never throws. The defaults reproduce how orders were
+// always priced (5% GST added on top of menu prices), so a café that never opens
+// this panel sees no change to any total. Empty name/address/phone fall back to
+// the café's own profile when a bill is printed (routes/invoices.js).
+function getBillingSettings(branchId) {
+  const defaults = {
+    gstRate: 5,
+    pricesIncludeTax: false,
+    gstin: '',
+    fssai: '',
+    legalName: '',
+    address: '',
+    phone: '',
+    invoicePrefix: 'INV',
+    footer: 'Thank you! Visit again.',
+  };
+  try {
+    const s = getBranchData(branchId, 'branch-settings.json');
+    if (!s || Array.isArray(s)) return defaults;
+    return { ...defaults, ...(s.billing || {}) };
   } catch (e) { return defaults; }
 }
 

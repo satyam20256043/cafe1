@@ -1,12 +1,14 @@
 'use strict';
 // Auto-extracted from server.js — do not edit manually.
+const { orderTax, orderTotal } = require('../invoice');
+
 module.exports = function register(ctx) {
   const {
     app, io, fs, path,
     DATA_DIR, BUSINESSES_FILE, businesses,
     getBranchData, writeBranchData,
     updateCustomerProfile, processCafeBotReply, toIsoZ,
-    waApi, genAI, getRazorpayConfig, getLoyaltySettings, getDeliverySettings, sendWhatsAppToCustomer,
+    waApi, genAI, getRazorpayConfig, getLoyaltySettings, getDeliverySettings, getBillingSettings, sendWhatsAppToCustomer,
     requireAuth, requireBranchAccess, requireRole,
     signToken, verifyToken, loadStaff, STAFF_FILE,
     getSubscriptionStatus, requireActiveSubscription,
@@ -73,7 +75,10 @@ app.post('/api/businesses/:id/orders', async (req, res) => {
       else if (c.discount_type === 'flat') discount += c.discount_value;
     }
 
-    const tax = parseFloat(((subtotal - discount) * 0.05).toFixed(2));  // 5% GST
+    // GST from the café's billing settings (default: 5% added on top, exactly the
+    // formula every order was priced with before the setting existed).
+    const billing = getBillingSettings(businessId);
+    const tax = orderTax(subtotal - discount, billing);
 
     // S2: the fee is read from the café's own settings, never from the request
     // body — a client-supplied delivery fee would be exactly the same class of
@@ -102,7 +107,7 @@ app.post('/api/businesses/:id/orders', async (req, res) => {
       deliveryFee   = (dcfg.freeAbove > 0 && goods >= dcfg.freeAbove) ? 0 : dcfg.fee;
       needsApproval = !!dcfg.requireApproval;
     }
-    const total = parseFloat((subtotal - discount + tax + deliveryFee).toFixed(2));
+    const total = orderTotal(subtotal - discount, tax, deliveryFee, billing);
 
     let order;
     if (db) {
@@ -198,6 +203,11 @@ app.post('/api/businesses/:id/orders/:orderId/status', requireAuth, requireBranc
     const existing = db.getOrderById(orderId);
     if (!existing || existing.business_id !== req.params.id) {
       return res.status(404).json({ error: 'Order not found' });
+    }
+    // A billed order stays on its bill until the bill itself is cancelled
+    // (Orders → Bills), so a printed bill never quietly includes a cancelled order.
+    if (status === 'cancelled' && existing.invoice_id) {
+      return res.status(409).json({ error: 'This order is on a bill. Cancel the bill first (Orders → Bills), then cancel the order.' });
     }
     previousStatus = existing.status;
     order = db.updateOrderStatus(orderId, status);
@@ -454,6 +464,14 @@ app.get('/api/razorpay-config/:id', (req, res) => {
     enabled: !!(keyId && keySecret),
     keyId: keyId || null,
   });
+});
+
+// GET /api/tax-config/:id — public, unauthenticated: the GST rate and whether menu
+// prices already include it, so the customer ordering pages show the same total the
+// server charges (orderTax/orderTotal in data/invoice.js).
+app.get('/api/tax-config/:id', (req, res) => {
+  const b = getBillingSettings(req.params.id);
+  res.json({ gstRate: Number(b.gstRate) || 0, pricesIncludeTax: !!b.pricesIncludeTax });
 });
 
 // GET /api/delivery-config/:id — public, unauthenticated: tells the customer

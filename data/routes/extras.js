@@ -1,5 +1,7 @@
 'use strict';
 // Auto-extracted from server.js — do not edit manually.
+const { GST_RATES, GSTIN_RE } = require('../invoice');
+
 module.exports = function register(ctx) {
   const {
     app, io, fs, path,
@@ -10,7 +12,7 @@ module.exports = function register(ctx) {
     requireAuth, requireBranchAccess, requireRole,
     signToken, verifyToken, loadStaff, STAFF_FILE,
     getSubscriptionStatus, requireActiveSubscription,
-    db, getLoyaltySettings, getDeliverySettings, getFollowUpOfferPct,
+    db, getLoyaltySettings, getDeliverySettings, getBillingSettings, getFollowUpOfferPct,
   } = ctx;
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -554,6 +556,7 @@ app.get('/api/businesses/:id/settings', requireAuth, requireBranchAccess, (req, 
     loyalty: loyaltySettings.loyalty,
     studentDiscount: loyaltySettings.studentDiscount,
     delivery: getDeliverySettings(req.params.id),
+    billing: getBillingSettings(req.params.id),
     updatedAt: s.updatedAt || null,
     updatedBy: s.updatedBy || null,
   });
@@ -642,6 +645,40 @@ app.put('/api/businesses/:id/settings', requireAuth, requireBranchAccess, (req, 
     if (b.delivery.areaNote !== undefined) {
       cur.areaNote = String(b.delivery.areaNote).slice(0, 200);
     }
+  }
+
+  // Billing & GST. A bad value returns 400 before anything is saved, so the whole
+  // request (every section in it) is discarded rather than half-applied.
+  if (b.billing) {
+    const x = b.billing;
+    const cur = { ...(s.billing || {}) };
+    const str = (v, max) => String(v ?? '').trim().slice(0, max);
+    if (x.gstRate !== undefined) {
+      const r = Number(x.gstRate);
+      if (!GST_RATES.includes(r)) return res.status(400).json({ error: 'GST rate must be 0, 5, 12 or 18%.' });
+      cur.gstRate = r;
+    }
+    if (x.pricesIncludeTax !== undefined) cur.pricesIncludeTax = !!x.pricesIncludeTax;
+    if (x.gstin !== undefined) {
+      const g = str(x.gstin, 20).toUpperCase().replace(/\s/g, '');
+      if (g && !GSTIN_RE.test(g)) return res.status(400).json({ error: "That GSTIN doesn't look right. It's 15 characters, like 29ABCDE1234F1Z5." });
+      cur.gstin = g;
+    }
+    if (x.fssai !== undefined) {
+      const f = str(x.fssai, 20).replace(/\s/g, '');
+      if (f && !/^\d{14}$/.test(f)) return res.status(400).json({ error: 'An FSSAI licence number is 14 digits.' });
+      cur.fssai = f;
+    }
+    if (x.invoicePrefix !== undefined) {
+      const p = str(x.invoicePrefix, 10).toUpperCase();
+      if (!/^[A-Z0-9]{1,4}$/.test(p)) return res.status(400).json({ error: 'Bill number prefix: 1 to 4 letters or digits, like INV.' });
+      cur.invoicePrefix = p;
+    }
+    if (x.legalName !== undefined) cur.legalName = str(x.legalName, 80);
+    if (x.address !== undefined) cur.address = str(x.address, 200);
+    if (x.phone !== undefined) cur.phone = str(x.phone, 20);
+    if (x.footer !== undefined) cur.footer = str(x.footer, 120);
+    s.billing = cur;
   }
 
   s.updatedAt = new Date().toISOString();

@@ -974,6 +974,10 @@
     });
   }
 
+  let taxCfg = { gstRate: 5, pricesIncludeTax: false };
+  fetch('/api/tax-config/' + encodeURIComponent(branchId)).then(r => r.ok ? r.json() : null)
+    .then(c => { if (c) { taxCfg = c; updateCartUI(); } }).catch(() => {});
+
   // ── Load branch details ──
   async function loadBranch() {
     try {
@@ -1097,15 +1101,20 @@
           el.style.flexDirection = 'column';
           el.style.alignItems = 'flex-start';
           const itemData = JSON.stringify({id:item.id, name:item.name, price:item.price, discount:item.discount||0});
+          const escText = s => String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
           el.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:flex-start;width:100%;gap:16px">' +
-            '<div style="flex:1"><div class="menu-item-name">' + item.name + '</div>' +
-            (item.description ? '<div class="menu-item-desc">' + item.description + '</div>' : '') + '</div>' +
+            '<div style="flex:1"><div class="menu-item-name">' + escText(item.name) + '</div>' +
+            (item.description ? '<div class="menu-item-desc">' + escText(item.description) + '</div>' : '') + '</div>' +
             '<div class="menu-price-wrap" style="flex-shrink:0">' +
             (disc ? '<span class="old-price">₹' + item.price + '</span>' : '') +
             '<span class="price-value">₹' + discPrice + '</span>' +
             (disc ? '<span class="discount-pill">' + item.discount + '% OFF</span>' : '') + '</div>' +
             '</div>' +
-            '<button class="add-to-cart-btn" onclick=\'addToCart(\'' + encodeURIComponent(itemData) + '\')\'>+ Add to Cart</button>';
+            // The item travels in a data attribute (encodeURIComponent leaves no
+            // double quotes), never spliced into the handler code: the old
+            // onclick='addToCart('…')' closed its own attribute at the first
+            // quote, so every Add to Cart button was dead.
+            '<button class="add-to-cart-btn" data-item="' + encodeURIComponent(itemData) + '" onclick="addToCart(this.dataset.item)">+ Add to Cart</button>';
           grid.appendChild(el);
         });
         sec.appendChild(grid);
@@ -1251,8 +1260,10 @@
       subtotal += i.price * i.qty;
       discount += (i.price - i.discountedPrice) * i.qty;
     });
-    const tax   = parseFloat(((subtotal - discount) * 0.05).toFixed(2));
-    const total = parseFloat((subtotal - discount + tax).toFixed(2));
+    // The café's GST (Settings → Billing & GST); the server prices with the same values.
+    const r = Number(taxCfg.gstRate) || 0, incl = !!taxCfg.pricesIncludeTax, goods = subtotal - discount;
+    const tax   = r ? parseFloat((incl ? goods * r / (100 + r) : goods * (r / 100)).toFixed(2)) : 0;
+    const total = parseFloat((goods + (incl ? 0 : tax)).toFixed(2));
     return { subtotal, discount, tax, total };
   }
 
@@ -1269,6 +1280,9 @@
     set('sum-subtotal', '₹' + t.subtotal.toFixed(0));
     set('sum-discount', '–₹' + t.discount.toFixed(0));
     set('sum-tax',      '₹' + t.tax.toFixed(0));
+    set('sum-tax-label', 'GST (' + (Number(taxCfg.gstRate) || 0) + '%' + (taxCfg.pricesIncludeTax ? ', included' : '') + ')');
+    const taxRow = document.getElementById('sum-tax-label');
+    if (taxRow) taxRow.parentElement.style.display = (Number(taxCfg.gstRate) || 0) > 0 ? '' : 'none';
     set('sum-total',    '₹' + t.total.toFixed(0));
   }
 
@@ -1658,7 +1672,7 @@
       <div class="drawer-summary">
         <div class="summary-row"><span>Subtotal</span><span id="sum-subtotal">₹0</span></div>
         <div class="summary-row"><span>Discount</span><span id="sum-discount" style="color:#52b788">–₹0</span></div>
-        <div class="summary-row"><span>GST (5%)</span><span id="sum-tax">₹0</span></div>
+        <div class="summary-row"><span id="sum-tax-label">GST (5%)</span><span id="sum-tax">₹0</span></div>
         <div class="summary-row total"><span>Total</span><span id="sum-total">₹0</span></div>
       </div>
       <div class="drawer-fields">

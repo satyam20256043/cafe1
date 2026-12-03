@@ -804,6 +804,52 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_orders_status   ON orders(business_id, status);
 `);
 
+// ── Billing: GST bills (invoices) ─────────────────────────────────────────────
+// Created here, after `orders`, not in migrateColumns(): that runs before the
+// orders table exists on a fresh database, where its ALTERs silently do nothing.
+// A bill stores a snapshot of what was billed (lines, amounts, the café's
+// name/GSTIN at the time) so a reprint always matches the original, whatever the
+// menu or settings say later. Numbers are consecutive per café per financial year.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS invoices (
+    id             TEXT PRIMARY KEY,
+    business_id    TEXT NOT NULL,
+    invoice_no     TEXT NOT NULL,
+    fy             TEXT NOT NULL,          -- financial year, e.g. 2026-27
+    seq            INTEGER NOT NULL,       -- 1, 2, 3… within (business_id, fy)
+    order_ids      TEXT NOT NULL,          -- JSON array of the orders on this bill
+    customer_name  TEXT,
+    customer_phone TEXT,
+    table_no       TEXT,
+    order_type     TEXT,
+    items          TEXT NOT NULL,          -- JSON snapshot of the billed lines
+    subtotal       REAL NOT NULL DEFAULT 0,
+    discount       REAL NOT NULL DEFAULT 0,
+    taxable        REAL NOT NULL DEFAULT 0,
+    gst_rate       REAL NOT NULL DEFAULT 0,
+    cgst           REAL NOT NULL DEFAULT 0,
+    sgst           REAL NOT NULL DEFAULT 0,
+    tax            REAL NOT NULL DEFAULT 0,
+    delivery_fee   REAL NOT NULL DEFAULT 0,
+    round_off      REAL NOT NULL DEFAULT 0,
+    total          REAL NOT NULL DEFAULT 0,
+    prices_include_tax INTEGER NOT NULL DEFAULT 0,
+    seller         TEXT NOT NULL,          -- JSON snapshot: name, address, phone, gstin, fssai, footer
+    payment_status TEXT NOT NULL DEFAULT 'unpaid',  -- unpaid | paid
+    payment_method TEXT,                   -- cash | upi | card | online | mixed
+    paid_at        DATETIME,
+    status         TEXT NOT NULL DEFAULT 'issued',  -- issued | cancelled
+    cancel_reason  TEXT,
+    cancelled_at   DATETIME,
+    created_by     TEXT,
+    created_at     DATETIME DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_invoices_number   ON invoices(business_id, fy, seq);
+  CREATE INDEX        IF NOT EXISTS idx_invoices_business ON invoices(business_id, created_at DESC);
+`);
+try { db.prepare('ALTER TABLE orders ADD COLUMN invoice_id TEXT').run(); } catch (e) { /* already there */ }
+db.exec('CREATE INDEX IF NOT EXISTS idx_orders_invoice ON orders(invoice_id)');
+
 // ── Order helpers ─────────────────────────────────────────────────────────────
 // deliveryAddress/deliveryFee default to ''/0 and `status` defaults to
 // 'pending' — every existing call site (which passes none of these) inserts a
@@ -830,10 +876,15 @@ function getOrderById(id) {
 }
 
 function listOrders(businessId, { status, limit=50, offset=0 } = {}) {
-  let q = 'SELECT * FROM orders WHERE business_id=?';
+  // invoice_no rides along so staff screens can show which bill an order is on
+  // without a second request. Cancelling a bill clears invoice_id, so only live
+  // bills ever match.
+  let q = `SELECT o.*, i.invoice_no FROM orders o
+           LEFT JOIN invoices i ON i.id = o.invoice_id AND i.status = 'issued'
+           WHERE o.business_id=?`;
   const params = [businessId];
-  if (status) { q += ' AND status=?'; params.push(status); }
-  q += ' ORDER BY created_at DESC LIMIT ? OFFSET ?';
+  if (status) { q += ' AND o.status=?'; params.push(status); }
+  q += ' ORDER BY o.created_at DESC LIMIT ? OFFSET ?';
   params.push(limit, offset);
   return db.prepare(q).all(...params).map(o => ({ ...o, items: JSON.parse(o.items||'[]') }));
 }
@@ -868,6 +919,90 @@ function confirmOrderPayment(id) {
   }
   return getOrderById(id);
 }
+
+// ── Bills (invoices) ──────────────────────────────────────────────────────────
+function parseInvoiceRow(row) {
+  if (!row) return row;
+  return {
+    ...row,
+    order_ids: JSON.parse(row.order_ids || '[]'),
+    items: JSON.parse(row.items || '[]'),
+    seller: JSON.parse(row.seller || '{}'),
+    prices_include_tax: !!row.prices_include_tax,
+  };
+}
+
+function getInvoiceById(id) {
+  return parseInvoiceRow(db.prepare('SELECT * FROM invoices WHERE id=?').get(id));
+}
+
+// Bills created in [fromUtc, toUtc): 'YYYY-MM-DD HH:MM:SS' UTC strings, the same
+// format created_at is stored in.
+function listInvoices(businessId, { fromUtc, toUtc, limit = 500 } = {}) {
+  return db.prepare(`SELECT * FROM invoices WHERE business_id=? AND created_at >= ? AND created_at < ?
+                     ORDER BY created_at DESC, seq DESC LIMIT ?`)
+    .all(businessId, fromUtc, toUtc, limit).map(parseInvoiceRow);
+}
+
+// Marks an order paid because its bill was paid. An order already paid (e.g.
+// online, signature-verified) is never touched.
+const markOrderPaidByBillStmt = db.prepare(`UPDATE orders SET payment_status='paid', payment_method=?,
+  staff_confirmed=1, updated_at=datetime('now') WHERE id=? AND payment_status != 'paid'`);
+
+// Numbers a new bill and ties its orders to it in one transaction, so two bills
+// can never share a number or claim the same order. Throws an Error with code
+// 'ORDER_ALREADY_BILLED' (and rolls everything back) if any order is already on a
+// bill. `numberFor(seq)` formats the bill number; `settleWith` (cash/upi/card)
+// marks the orders paid as part of the same transaction.
+const createInvoice = db.transaction((inv) => {
+  const { next } = db.prepare('SELECT COALESCE(MAX(seq), 0) + 1 AS next FROM invoices WHERE business_id=? AND fy=?')
+    .get(inv.businessId, inv.fy);
+  const id = `inv_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const b = inv.bill;
+  db.prepare(`INSERT INTO invoices
+      (id, business_id, invoice_no, fy, seq, order_ids, customer_name, customer_phone, table_no, order_type,
+       items, subtotal, discount, taxable, gst_rate, cgst, sgst, tax, delivery_fee, round_off, total,
+       prices_include_tax, seller, payment_status, payment_method, created_by, created_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?, ?,?,?,?,?,?,?,?,?,?,?, ?,?,?,?,?, datetime('now'))`)
+    .run(id, inv.businessId, inv.numberFor(next), inv.fy, next, JSON.stringify(inv.orderIds),
+         inv.customerName || '', inv.customerPhone || '', inv.tableNo || '', inv.orderType || '',
+         JSON.stringify(b.items), b.subtotal, b.discount, b.taxable, b.gstRate, b.cgst, b.sgst, b.tax,
+         b.deliveryFee, b.roundOff, b.total,
+         inv.pricesIncludeTax ? 1 : 0, JSON.stringify(inv.seller), inv.paymentStatus, inv.paymentMethod || null,
+         inv.createdBy || '');
+  if (inv.paymentStatus === 'paid') db.prepare("UPDATE invoices SET paid_at=datetime('now') WHERE id=?").run(id);
+  const claim = db.prepare(`UPDATE orders SET invoice_id=?, updated_at=datetime('now')
+                            WHERE id=? AND business_id=? AND invoice_id IS NULL`);
+  for (const orderId of inv.orderIds) {
+    if (claim.run(id, orderId, inv.businessId).changes !== 1) {
+      throw Object.assign(new Error('An order on this bill is already billed'), { code: 'ORDER_ALREADY_BILLED' });
+    }
+    if (inv.settleWith) markOrderPaidByBillStmt.run(inv.settleWith, orderId);
+  }
+  return getInvoiceById(id);
+});
+
+// Marks an unpaid bill paid, and every unpaid order on it paid with `method`.
+// `billMethod` is what the bill records ('mixed' when some orders were already
+// paid another way). Returns null if the bill is cancelled or already paid.
+const settleInvoice = db.transaction((id, method, billMethod = method) => {
+  const r = db.prepare(`UPDATE invoices SET payment_status='paid', payment_method=?, paid_at=datetime('now')
+                        WHERE id=? AND status='issued' AND payment_status='unpaid'`).run(billMethod, id);
+  if (r.changes !== 1) return null;
+  for (const orderId of getInvoiceById(id).order_ids) markOrderPaidByBillStmt.run(method, orderId);
+  return getInvoiceById(id);
+});
+
+// Cancels a bill. Its number is never reused (GST requires the gap to stay on
+// record); its orders are released so they can go on a fresh bill. Payments
+// already taken stay recorded on the orders. Returns null if already cancelled.
+const cancelInvoice = db.transaction((id, reason) => {
+  const r = db.prepare(`UPDATE invoices SET status='cancelled', cancel_reason=?, cancelled_at=datetime('now')
+                        WHERE id=? AND status='issued'`).run(reason, id);
+  if (r.changes !== 1) return null;
+  db.prepare(`UPDATE orders SET invoice_id=NULL, updated_at=datetime('now') WHERE invoice_id=?`).run(id);
+  return getInvoiceById(id);
+});
 
 // Same two corrections as getDailyRevenue below: revenue is food actually sold
 // (non-cancelled orders, not payment-confirmed ones — cash sits 'pending' until
@@ -1070,6 +1205,7 @@ function getTopItems(businessId, limit=5) {
 Object.assign(module.exports, {
   createOrder, getOrderById, listOrders,
   updateOrderStatus, updateOrderPayment, confirmOrderPayment,
+  createInvoice, getInvoiceById, listInvoices, settleInvoice, cancelInvoice,
   getRevenueStats, getDailyRevenue, getWeekdayRevenue, getTopItems, getHourlyTraffic,
 });
 

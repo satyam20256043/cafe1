@@ -14,6 +14,7 @@
 <link rel="stylesheet" href="/zordic-ui.css"/>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.5/socket.io.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script src="/receipts.js?v=3"></script>
 <style>
 :root {
   /* Remapped onto shared zordic-ui.css tokens (UI5) — local names kept so
@@ -1032,6 +1033,25 @@ textarea.form-input{resize:vertical;min-height:80px;line-height:1.55}
           <div class="panel-body" id="approval-queue-list" style="display:flex;flex-direction:column;gap:12px"></div>
         </div>
 
+        <!-- Bills (GST invoices) for a day: totals by payment method, reprint, settle, cancel -->
+        <div class="panel" style="margin-bottom:20px">
+          <div class="panel-head" style="flex-wrap:wrap;gap:10px">
+            <div><div class="panel-title">🧾 Bills</div><div class="panel-sub">Every bill for the day, what's been paid and how</div></div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+              <input type="date" id="bills-date" class="form-input" style="width:auto;padding:6px 10px" onchange="loadBills()"/>
+              <label style="font-size:12px;color:#888">Printer paper
+                <select id="paper-width" class="form-input" style="width:auto;padding:6px 8px;display:inline-block" onchange="ZPrint.setPaper(this.value)">
+                  <option value="80">80 mm</option><option value="58">58 mm</option>
+                </select>
+              </label>
+            </div>
+          </div>
+          <div class="panel-body">
+            <div id="bills-summary" style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px"></div>
+            <div id="bills-list" style="overflow-x:auto"><div style="color:#bbb;font-size:13px">Loading bills…</div></div>
+          </div>
+        </div>
+
         <!-- Two-column: order queue + top items -->
         <div class="orders-split">
 
@@ -1636,6 +1656,72 @@ textarea.form-input{resize:vertical;min-height:80px;line-height:1.55}
               <span id="dlv-settings-msg" style="font-size:12.5px;margin-left:8px"></span>
             </div>
           </div>
+          <div class="panel" style="margin-bottom:16px">
+            <div class="panel-head">
+              <div>
+                <div class="panel-title">🧾 Billing &amp; GST</div>
+                <div class="panel-sub">What your printed bills say, and how GST is charged on every order</div>
+              </div>
+            </div>
+            <div class="panel-body">
+              <div class="form-row">
+                <div class="form-group">
+                  <label class="form-label">GST rate</label>
+                  <select class="form-input" id="bil-rate" onchange="updateBillingPreview()">
+                    <option value="0">0% (not GST-registered / composition)</option>
+                    <option value="5">5% (restaurants)</option>
+                    <option value="12">12%</option>
+                    <option value="18">18%</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label class="form-label">GSTIN <span style="font-weight:400;color:#888">(leave empty if not registered)</span></label>
+                  <input class="form-input" id="bil-gstin" maxlength="15" placeholder="e.g. 29ABCDE1234F1Z5" style="text-transform:uppercase" oninput="updateBillingPreview()"/>
+                </div>
+              </div>
+              <label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;cursor:pointer;margin-bottom:6px">
+                <input type="checkbox" id="bil-inclusive" onchange="updateBillingPreview()" style="width:16px;height:16px"/>
+                My menu prices already include GST
+              </label>
+              <div id="bil-preview" style="font-size:13px;font-weight:600;color:var(--sage);margin:6px 0 4px"></div>
+              <div id="bil-warning" style="display:none;font-size:12px;color:#B45309;background:#FEF3C7;border-radius:8px;padding:8px 10px;margin:8px 0"></div>
+              <div class="form-row" style="margin-top:12px">
+                <div class="form-group">
+                  <label class="form-label">Name on bill <span style="font-weight:400;color:#888">(empty = café name)</span></label>
+                  <input class="form-input" id="bil-name" maxlength="80"/>
+                </div>
+                <div class="form-group">
+                  <label class="form-label">Phone on bill <span style="font-weight:400;color:#888">(empty = café contact)</span></label>
+                  <input class="form-input" id="bil-phone" maxlength="20"/>
+                </div>
+              </div>
+              <div class="form-group">
+                <label class="form-label">Address on bill <span style="font-weight:400;color:#888">(empty = café location)</span></label>
+                <input class="form-input" id="bil-address" maxlength="200"/>
+              </div>
+              <div class="form-row">
+                <div class="form-group">
+                  <label class="form-label">FSSAI licence no. <span style="font-weight:400;color:#888">(14 digits)</span></label>
+                  <input class="form-input" id="bil-fssai" maxlength="14" inputmode="numeric"/>
+                </div>
+                <div class="form-group">
+                  <label class="form-label">Bill number prefix</label>
+                  <input class="form-input" id="bil-prefix" maxlength="4" placeholder="INV" style="text-transform:uppercase"/>
+                </div>
+              </div>
+              <div class="form-group">
+                <label class="form-label">Message at the bottom of the bill</label>
+                <input class="form-input" id="bil-footer" maxlength="120" placeholder="Thank you! Visit again."/>
+              </div>
+              <button class="btn primary" onclick="saveBillingSettings()">Save Billing Settings</button>
+              <button class="btn" onclick="printTestBill()">🖨 Print test bill</button>
+              <span id="bil-settings-msg" style="font-size:12.5px;margin-left:8px"></span>
+              <div style="font-size:11.5px;color:#9A8870;margin-top:10px;line-height:1.5">
+                Bills print through your browser's print window, on any printer this device uses. Pick 58 mm or 80 mm paper on the Orders tab.
+                To print without the window on a counter PC, start Chrome with <code>--kiosk-printing</code>.
+              </div>
+            </div>
+          </div>
           <!-- ── Google Business Profile card (GB4) ── -->
           <div class="panel" id="gbp-settings-panel" style="margin-bottom:16px">
             <div class="panel-head">
@@ -1767,7 +1853,34 @@ textarea.form-input{resize:vertical;min-height:80px;line-height:1.55}
     <div id="no-result" style="display:none;border-radius:9px;padding:12px 14px;margin-bottom:14px;font-size:13.5px;line-height:1.5"></div>
     <div class="modal-actions">
       <button class="btn" onclick="closeNewOrderModal()">Cancel</button>
-      <button class="btn primary" onclick="submitNewOrder()" id="no-submit-btn">Place Order</button>
+      <button class="btn" onclick="submitNewOrder(false)" id="no-submit-btn">Place Order</button>
+      <button class="btn primary" onclick="submitNewOrder(true)" id="no-bill-btn" title="Places the order and prints a bill paid with the payment method above">Place &amp; Print Bill</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="bill-modal" onclick="if(event.target===this)closeModal('bill-modal')">
+  <div class="modal" style="max-width:460px">
+    <div class="modal-title">🧾 Create Bill</div>
+    <div id="bm-orders" style="margin-bottom:14px"></div>
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:10px 14px;background:var(--cream);border-radius:9px;margin-bottom:14px">
+      <span style="font-size:13px;color:#888">Bill total</span>
+      <span style="font-family:var(--font-display);font-size:20px;color:var(--espresso)" id="bm-total">₹0</span>
+    </div>
+    <div class="form-group">
+      <label class="form-label">Payment</label>
+      <div id="bm-pay" style="display:flex;gap:6px;flex-wrap:wrap">
+        <button type="button" class="btn sm" data-pay="">Not paid yet</button>
+        <button type="button" class="btn sm" data-pay="cash">Cash</button>
+        <button type="button" class="btn sm" data-pay="upi">UPI</button>
+        <button type="button" class="btn sm" data-pay="card">Card</button>
+      </div>
+      <div style="font-size:11.5px;color:#9A8870;margin-top:6px">"Not paid yet" prints the bill for the table; mark it paid later from Bills.</div>
+    </div>
+    <div id="bm-error" style="display:none;border-radius:9px;padding:10px 12px;margin-bottom:12px;font-size:13px;background:#fdecea;color:#c0392b"></div>
+    <div class="modal-actions">
+      <button class="btn" onclick="closeModal('bill-modal')">Cancel</button>
+      <button class="btn primary" id="bm-submit" onclick="submitBill()">Create &amp; Print Bill</button>
     </div>
   </div>
 </div>
@@ -2806,14 +2919,18 @@ function updateDeliveryEconomicsPreview(){
   const fee=Math.max(0, Number(document.getElementById('dlv-fee').value)||0);
   const freeAbove=Math.max(0, Number(document.getElementById('dlv-free-above').value)||0);
   const sample=300;
-  const gst=Math.round(sample*0.05);
+  // GST from Settings → Billing & GST (_taxCfg), same formula as the server.
+  const rate=Number(_taxCfg.gstRate)||0, incl=!!_taxCfg.pricesIncludeTax;
+  const gst=Math.round(rate ? (incl ? sample*rate/(100+rate) : sample*rate/100) : 0);
+  const food=incl ? sample : sample+gst;
   const waived=freeAbove>0 && sample>=freeAbove;
   const effectiveFee=waived?0:fee;
   const el=document.getElementById('dlv-economics');
   if(!el) return;
+  const gstText=!rate ? 'no GST' : incl ? `₹${gst} GST (included)` : `₹${gst} GST`;
   el.textContent=waived
-    ? `A ₹${sample} order pays ₹${gst} GST — delivery fee waived (order ≥ your ₹${freeAbove} free-delivery threshold).`
-    : `A ₹${sample} order pays ₹${gst} GST + ₹${effectiveFee} delivery = ₹${sample+gst+effectiveFee}.`;
+    ? `A ₹${sample} order pays ${gstText}, delivery fee waived (order ≥ your ₹${freeAbove} free-delivery threshold). Total ₹${food}.`
+    : `A ₹${sample} order pays ${gstText} + ₹${effectiveFee} delivery = ₹${food+effectiveFee}.`;
 }
 
 async function saveDeliverySettings(){
@@ -4256,6 +4373,7 @@ async function loadSettings(){
     loadBranchApiKeys();
     loadLoyaltySettings();
     loadDeliverySettings();
+    loadBillingSettings();
     loadGoogleStatus();
 
   } catch(e) {
@@ -4725,6 +4843,7 @@ async function loadOrders() {
     renderOrdersList(orders);
     loadRevenue();
     loadApprovalQueue();
+    loadBills();
   } catch(e) { console.error('Orders load error', e); }
 }
 
@@ -4820,8 +4939,16 @@ function renderOrdersList(orders) {
         : 'updateOrderStatus(\''+o.id+'\',\''+s+'\')';
       return '<button class="status-btn" onclick="'+action+'">'+nextStatusLabel(s, o.status)+'</button>';
     }).join('');
-    const cancelBtn = !['served','delivered','cancelled'].includes(o.status)
+    // A billed order stays on its bill until the bill is cancelled (server enforces it too).
+    const cancelBtn = (!['served','delivered','cancelled'].includes(o.status) && !o.invoice_id)
       ? '<button class="status-btn" style="color:#c0392b;border-color:#f5c6cb" onclick="updateOrderStatus(\''+o.id+'\',\'cancelled\')">Cancel</button>' : '';
+    // invoice_id / order id are server-generated, safe inside the handler.
+    const billBtn = o.invoice_id
+      ? '<button class="status-btn" title="Reprint this bill" onclick="reprintBill(\''+o.invoice_id+'\')">🧾 '+esc(o.invoice_no||'Bill')+'</button>'
+      : (!['cancelled','pending_approval'].includes(o.status)
+          ? '<button class="status-btn" style="color:#7a5a1e;border-color:#e6d3a8" onclick="openBillModal(\''+o.id+'\')">🧾 Bill</button>' : '');
+    const kotBtn = o.status !== 'cancelled'
+      ? '<button class="status-btn" title="Print kitchen ticket" onclick="printKotById(\''+o.id+'\')">🖨 KOT</button>' : '';
     const tableInfo = (o.table_no||o.tableNo) ? ' · Table ' + esc(o.table_no||o.tableNo) : '';
     return '<div class="order-card" id="ocard-'+o.id+'">'+
       '<div class="order-card-top">'+
@@ -4833,10 +4960,11 @@ function renderOrdersList(orders) {
       '<div class="order-items-list">'+items+'</div>'+
       '<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">'+
         '<div class="order-total">₹'+(o.total||0).toFixed(0)+' <span style="font-size:11px;color:#999;font-family:var(--font-body)">('+( o.payment_status||'pending')+')</span></div>'+
-        '<div class="status-btns">'+btns+cancelBtn+'</div>'+
+        '<div class="status-btns">'+btns+billBtn+kotBtn+cancelBtn+'</div>'+
       '</div>'+
     '</div>';
   }).join('');
+  _lastOrders = orders;
 
   const pending = orders.filter(o=>o.status==='pending'||o.status==='preparing').length;
   const badge = document.getElementById('orders-badge');
@@ -4846,10 +4974,11 @@ function renderOrdersList(orders) {
 async function updateOrderStatus(orderId, status) {
   if (status === 'cancelled' && !confirm('Cancel this order? The customer will be notified.')) return;
   try {
-    await fetch('/api/businesses/' + branchId + '/orders/' + orderId + '/status', {
+    const res = await fetch('/api/businesses/' + branchId + '/orders/' + orderId + '/status', {
       method:'POST', headers:{'Content-Type':'application/json'},
       body: JSON.stringify({status})
     });
+    if (!res.ok) { const d = await res.json().catch(()=>({})); toast(d.error || 'Could not update the order', 'error'); loadOrders(); return; }
     loadOrders();
     if (status === 'served') showFeedbackPrompt(orderId);
   } catch(e) { console.error(e); alert('Could not update: ' + friendly(e)); }
@@ -4912,7 +5041,7 @@ function noUpdateTotal() {
     const price = m.discount ? (m.price*(1-m.discount/100)) : m.price;
     total += price * _noCart[id];
   });
-  document.getElementById('no-total').textContent = '₹' + Math.round(total*1.05);
+  document.getElementById('no-total').textContent = '₹' + Math.round(total + (_taxCfg.pricesIncludeTax ? 0 : total * _taxCfg.gstRate / 100));
 }
 async function noValidateCoupon() {
   const codeEl = document.getElementById('no-coupon');
@@ -4939,7 +5068,7 @@ async function noValidateCoupon() {
     statusEl.textContent = 'Could not check coupon';
   }
 }
-async function submitNewOrder() {
+async function submitNewOrder(withBill) {
   const name = document.getElementById('no-name').value.trim();
   const items = Object.keys(_noCart).map(id => ({ id, qty: _noCart[id] }));
   const result = document.getElementById('no-result');
@@ -4947,7 +5076,8 @@ async function submitNewOrder() {
   if (!name) { result.style.display='block'; result.style.background='#fdecea'; result.style.color='#c0392b'; result.textContent='Please enter a customer name.'; return; }
   if (!items.length) { result.style.display='block'; result.style.background='#fdecea'; result.style.color='#c0392b'; result.textContent='Please select at least one item.'; return; }
   const btn = document.getElementById('no-submit-btn');
-  btn.disabled = true; btn.textContent = 'Placing…';
+  const billBtn = document.getElementById('no-bill-btn');
+  btn.disabled = true; billBtn.disabled = true; btn.textContent = 'Placing…';
   try {
     const res = await fetch('/api/businesses/' + branchId + '/orders', {
       method:'POST', headers:{'Content-Type':'application/json'},
@@ -4964,14 +5094,257 @@ async function submitNewOrder() {
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Failed to place order');
+    if (withBill) {
+      // Counter sale: bill it straight away, paid with the method picked above
+      // ('online' isn't a counter payment, so that bill prints as payment due).
+      const method = document.getElementById('no-payment').value;
+      const inv = await createBill([data.id], ['cash','upi','card'].includes(method) ? method : '');
+      if (inv) { ZPrint.bill(inv); toast('🧾 Bill ' + inv.invoice_no + ' created', 'success'); }
+    }
     closeNewOrderModal();
     loadOrders();
   } catch(e) {
     console.error('[placeOrder]', e);
     result.style.display='block'; result.style.background='#fdecea'; result.style.color='#c0392b'; result.textContent='❌ ' + friendly(e);
   } finally {
-    btn.disabled = false; btn.textContent = 'Place Order';
+    btn.disabled = false; billBtn.disabled = false; btn.textContent = 'Place Order';
   }
+}
+
+// ════════════════════════════════ BILLS & PRINTING ════════════════════════════
+// GST settings the order screens price with (same as the server: data/invoice.js).
+let _taxCfg = { gstRate: 5, pricesIncludeTax: false };
+let _lastOrders = [], _bmOrders = [], _bmPay = '', _bills = [];
+fetch('/api/tax-config/' + encodeURIComponent(branchId)).then(r => r.ok ? r.json() : null)
+  .then(c => { if (c) _taxCfg = c; }).catch(() => {});
+
+const rupees = n => '₹' + (Number(n) || 0).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+function localDateStr(d) { return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0'); }
+
+// POST a bill; returns the invoice, or null after showing why it failed.
+async function createBill(orderIds, paymentMethod) {
+  const res = await fetch('/api/businesses/' + branchId + '/invoices', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ orderIds, paymentMethod: paymentMethod || undefined }),
+  });
+  const d = await res.json().catch(() => ({}));
+  if (!res.ok) { toast(d.error || 'Could not create the bill', 'error'); return null; }
+  return d;
+}
+
+function printKotById(orderId) {
+  const o = _lastOrders.find(x => x.id === orderId);
+  if (o) ZPrint.kot(o, { cafeName: business && business.name });
+}
+
+async function reprintBill(invoiceId) {
+  try {
+    const res = await fetch('/api/businesses/' + branchId + '/invoices/' + encodeURIComponent(invoiceId));
+    const inv = await res.json();
+    if (!res.ok) throw new Error(inv.error || 'Bill not found');
+    ZPrint.bill(inv);
+  } catch (e) { toast(friendly(e), 'error'); }
+}
+
+// Bill one order, offering this table's other unbilled orders from today on the same bill.
+async function openBillModal(orderId) {
+  let all = [];
+  try { all = await fetch('/api/businesses/' + branchId + '/orders?limit=200').then(r => r.json()); } catch (e) {}
+  if (!Array.isArray(all)) all = [];
+  const main = all.find(o => o.id === orderId) || _lastOrders.find(o => o.id === orderId);
+  if (!main) { toast('Order not found', 'error'); return; }
+  const today = new Date().toDateString();
+  const table = main.table_no || '';
+  const others = table ? all.filter(o => o.id !== main.id && !o.invoice_id && (o.table_no || '') === table &&
+    !['cancelled','pending_approval'].includes(o.status) && new Date(o.created_at).toDateString() === today) : [];
+  _bmOrders = [main, ...others];
+  const line = (o, i) => {
+    const items = (o.items || []).map(it => esc(it.name) + ' x' + esc(it.qty)).join(', ');
+    return '<label style="display:flex;gap:8px;align-items:flex-start;padding:8px 0;border-bottom:1px solid var(--border);font-size:13px;cursor:pointer">' +
+      '<input type="checkbox" id="bm-o-' + i + '" ' + (i === 0 ? 'checked disabled' : 'checked') + ' onchange="bmUpdate()" style="margin-top:3px"/>' +
+      '<span style="flex:1"><b>#' + o.id.slice(-6).toUpperCase() + '</b> · ' + esc(o.customer_name || 'Customer') +
+      (o.payment_status === 'paid' ? ' <span style="color:var(--sage)">(paid)</span>' : '') +
+      '<br><span style="color:#888">' + items + '</span></span><b>' + rupees(o.total) + '</b></label>';
+  };
+  document.getElementById('bm-orders').innerHTML =
+    '<div style="font-size:12px;color:#888;margin-bottom:4px">' + (table ? 'Table ' + esc(table) : esc((main.order_type || 'dine_in').replace('_',' '))) +
+    (others.length ? ' · this table\'s other unbilled orders from today are included, untick any to leave off' : '') + '</div>' +
+    _bmOrders.map(line).join('');
+  const m = main.payment_method;
+  _bmPay = main.payment_status === 'paid' ? '' : (main.order_type !== 'dine_in' && ['cash','upi','card'].includes(m) ? m : '');
+  document.getElementById('bm-error').style.display = 'none';
+  bmUpdate();
+  document.getElementById('bill-modal').classList.add('open');
+}
+function bmSelected() { return _bmOrders.filter((o, i) => i === 0 || (document.getElementById('bm-o-' + i) || {}).checked); }
+function bmUpdate() {
+  const sel = bmSelected();
+  document.getElementById('bm-total').textContent = rupees(sel.reduce((s, o) => s + (Number(o.total) || 0), 0));
+  const allPaid = sel.every(o => o.payment_status === 'paid');
+  document.querySelectorAll('#bm-pay [data-pay]').forEach(b => {
+    b.classList.toggle('primary', b.dataset.pay === _bmPay);
+    b.disabled = allPaid && b.dataset.pay !== '';
+  });
+}
+document.getElementById('bm-pay').addEventListener('click', e => {
+  const b = e.target.closest('[data-pay]');
+  if (!b || b.disabled) return;
+  _bmPay = b.dataset.pay;
+  bmUpdate();
+});
+async function submitBill() {
+  const btn = document.getElementById('bm-submit');
+  btn.disabled = true;
+  try {
+    const inv = await createBill(bmSelected().map(o => o.id), _bmPay);
+    if (!inv) return;
+    closeModal('bill-modal');
+    ZPrint.bill(inv);
+    toast('🧾 Bill ' + inv.invoice_no + ' created', 'success');
+    loadOrders();
+  } finally { btn.disabled = false; }
+}
+
+async function loadBills() {
+  const dateEl = document.getElementById('bills-date');
+  const listEl = document.getElementById('bills-list');
+  if (!dateEl || !listEl) return;
+  if (!dateEl.value) dateEl.value = localDateStr(new Date());
+  const pw = document.getElementById('paper-width');
+  if (pw && window.ZPrint) pw.value = ZPrint.getPaper();
+  try {
+    const res = await fetch('/api/businesses/' + branchId + '/invoices?date=' + encodeURIComponent(dateEl.value));
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.error || 'Could not load bills');
+    _bills = d.invoices || [];
+    const s = d.summary || {};
+    const chip = (label, val, color) => '<div style="padding:8px 12px;background:var(--cream,#faf6f1);border-radius:9px;font-size:12px;color:#888">' +
+      label + '<div style="font-size:16px;font-weight:700;color:' + (color || 'var(--espresso)') + '">' + val + '</div></div>';
+    const LABEL = { cash: 'Cash', upi: 'UPI', card: 'Card', online: 'Online', mixed: 'Mixed' };
+    document.getElementById('bills-summary').innerHTML =
+      chip('Bills', s.count || 0) + chip('Total billed', rupees(s.total)) +
+      Object.keys(s.byMethod || {}).map(k => chip(esc(LABEL[k] || k), rupees(s.byMethod[k]))).join('') +
+      (s.unpaid > 0 ? chip('Not paid yet', rupees(s.unpaid), '#c0392b') : '') +
+      chip('GST', rupees(s.tax)) + (s.cancelled ? chip('Cancelled', s.cancelled, '#999') : '');
+    if (!_bills.length) { listEl.innerHTML = '<div style="color:#bbb;font-size:13px;padding:8px 0">No bills on this day yet. Use 🧾 Bill on an order, or + New Order → Place &amp; Print Bill.</div>'; return; }
+    const th = 'style="text-align:left;padding:8px 6px;font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:#999;border-bottom:1px solid var(--border)"';
+    listEl.innerHTML = '<table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr>' +
+      '<th ' + th + '>Bill</th><th ' + th + '>Time</th><th ' + th + '>For</th><th ' + th + '>Total</th><th ' + th + '>Payment</th><th ' + th + '></th></tr></thead><tbody>' +
+      _bills.map((b, i) => {
+        const cancelled = b.status === 'cancelled';
+        const time = new Date(b.created_at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+        const who = b.table_no ? 'Table ' + esc(b.table_no) : esc((b.order_type || '').replace('_', ' '));
+        const pay = cancelled ? '<span style="color:#999" title="' + esc(b.cancel_reason) + '">Cancelled</span>'
+          : b.payment_status === 'paid' ? '<span style="color:var(--sage)">Paid · ' + esc(LABEL[b.payment_method] || b.payment_method || '') + '</span>'
+          : '<span style="color:#c0392b">Not paid</span>';
+        const acts = '<button class="status-btn" onclick="printBillAt(' + i + ')">🖨 Reprint</button>' +
+          (!cancelled && b.payment_status !== 'paid'
+            ? ['cash','upi','card'].map(m => '<button class="status-btn" style="color:#2d7a2d;border-color:#c6e6c6" onclick="settleBillAt(' + i + ',\'' + m + '\')">Paid ' + LABEL[m] + '</button>').join('') : '') +
+          (!cancelled ? '<button class="status-btn" style="color:#c0392b;border-color:#f5c6cb" onclick="cancelBillAt(' + i + ')">Cancel</button>' : '');
+        const td = 'style="padding:8px 6px;border-bottom:1px solid var(--border);vertical-align:top' + (cancelled ? ';color:#aaa;text-decoration:line-through' : '') + '"';
+        return '<tr><td ' + td + '><b>' + esc(b.invoice_no) + '</b></td><td ' + td + '>' + time + '</td><td ' + td + '>' + who +
+          '</td><td ' + td + '><b>' + rupees(b.total) + '</b></td><td style="padding:8px 6px;border-bottom:1px solid var(--border)">' + pay +
+          '</td><td style="padding:8px 6px;border-bottom:1px solid var(--border)"><div class="status-btns" style="margin:0">' + acts + '</div></td></tr>';
+      }).join('') + '</tbody></table>';
+  } catch (e) {
+    console.error('[loadBills]', e);
+    listEl.innerHTML = '<div style="color:#c0392b;font-size:13px">' + esc(friendly(e)) + '</div>';
+  }
+}
+function printBillAt(i) { if (_bills[i]) ZPrint.bill(_bills[i]); }
+async function settleBillAt(i, method) {
+  const b = _bills[i];
+  if (!b) return;
+  const res = await fetch('/api/businesses/' + branchId + '/invoices/' + encodeURIComponent(b.id) + '/settle', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ paymentMethod: method }),
+  });
+  const d = await res.json().catch(() => ({}));
+  if (!res.ok) { toast(d.error || 'Could not mark the bill paid', 'error'); return; }
+  toast('💰 ' + b.invoice_no + ' marked paid', 'success');
+  loadOrders();
+}
+async function cancelBillAt(i) {
+  const b = _bills[i];
+  if (!b) return;
+  const reason = prompt('Cancel bill ' + b.invoice_no + '?\nIts number stays on record as cancelled, and its orders can be billed again.\n\nReason:');
+  if (reason === null) return;
+  if (reason.trim().length < 3) { toast('Please give a reason for cancelling', 'error'); return; }
+  const res = await fetch('/api/businesses/' + branchId + '/invoices/' + encodeURIComponent(b.id) + '/cancel', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reason: reason.trim() }),
+  });
+  const d = await res.json().catch(() => ({}));
+  if (!res.ok) { toast(d.error || 'Could not cancel the bill', 'error'); return; }
+  toast('Bill ' + b.invoice_no + ' cancelled', 'success');
+  loadOrders();
+}
+
+// ── Settings → Billing & GST ──
+async function loadBillingSettings() {
+  try {
+    const r = await fetch('/api/businesses/' + branchId + '/settings');
+    if (!r.ok) return;
+    const b = (await r.json()).billing || {};
+    document.getElementById('bil-rate').value = String(b.gstRate ?? 5);
+    document.getElementById('bil-inclusive').checked = !!b.pricesIncludeTax;
+    document.getElementById('bil-gstin').value = b.gstin || '';
+    document.getElementById('bil-fssai').value = b.fssai || '';
+    document.getElementById('bil-name').value = b.legalName || '';
+    document.getElementById('bil-phone').value = b.phone || '';
+    document.getElementById('bil-address').value = b.address || '';
+    document.getElementById('bil-prefix').value = b.invoicePrefix || 'INV';
+    document.getElementById('bil-footer').value = b.footer || '';
+    updateBillingPreview();
+  } catch (e) { console.error('[loadBillingSettings]', e); }
+}
+function updateBillingPreview() {
+  const rate = Number(document.getElementById('bil-rate').value) || 0;
+  const incl = document.getElementById('bil-inclusive').checked;
+  const gstin = document.getElementById('bil-gstin').value.trim();
+  const sample = 300;
+  const gst = rate ? (incl ? sample * rate / (100 + rate) : sample * rate / 100) : 0;
+  document.getElementById('bil-preview').textContent = !rate
+    ? 'A ₹300 order costs the customer ₹300. No GST is charged.'
+    : incl ? `A ₹300 order costs the customer ₹300, of which ₹${gst.toFixed(2)} is GST.`
+           : `A ₹300 order costs the customer ₹${(sample + gst).toFixed(2)} (₹${gst.toFixed(2)} GST added).`;
+  const warn = document.getElementById('bil-warning');
+  const msg = rate && !gstin
+    ? "You're charging GST without a GSTIN. Only GST-registered businesses may charge GST: if you aren't registered, choose 0%."
+    : (!rate && gstin ? 'Bills will print as "Bill of Supply" with the composition-scheme line, since no GST is charged.' : '');
+  warn.style.display = msg ? 'block' : 'none';
+  warn.textContent = msg;
+}
+async function saveBillingSettings() {
+  const msg = document.getElementById('bil-settings-msg');
+  const billing = {
+    gstRate: Number(document.getElementById('bil-rate').value),
+    pricesIncludeTax: document.getElementById('bil-inclusive').checked,
+    gstin: document.getElementById('bil-gstin').value.trim(),
+    fssai: document.getElementById('bil-fssai').value.trim(),
+    legalName: document.getElementById('bil-name').value.trim(),
+    phone: document.getElementById('bil-phone').value.trim(),
+    address: document.getElementById('bil-address').value.trim(),
+    invoicePrefix: document.getElementById('bil-prefix').value.trim() || 'INV',
+    footer: document.getElementById('bil-footer').value.trim(),
+  };
+  msg.textContent = 'Saving…'; msg.style.color = '#9A8870';
+  try {
+    const r = await fetch('/api/businesses/' + branchId + '/settings', {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ billing }),
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || !d.success) { msg.textContent = '✕ ' + (d.error || 'Could not save'); msg.style.color = 'var(--rose)'; return; }
+    _taxCfg = { gstRate: billing.gstRate, pricesIncludeTax: billing.pricesIncludeTax };
+    msg.textContent = '✓ Saved'; msg.style.color = 'var(--sage)';
+    updateDeliveryEconomicsPreview();
+    setTimeout(() => { msg.textContent = ''; }, 2500);
+  } catch (e) { console.error('[saveBillingSettings]', e); msg.textContent = '✕ ' + friendly(e); msg.style.color = 'var(--rose)'; }
+}
+function printTestBill() {
+  const v = id => document.getElementById(id).value.trim();
+  ZPrint.test({
+    name: v('bil-name') || (business && business.name) || 'Café', phone: v('bil-phone') || (business && business.contact) || '',
+    address: v('bil-address') || (business && business.location) || '', gstin: v('bil-gstin').toUpperCase(), fssai: v('bil-fssai'), footer: v('bil-footer'),
+  });
 }
 
 // ════════════════════════════════ POST-ORDER FEEDBACK ═══════════════════════════

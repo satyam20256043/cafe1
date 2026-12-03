@@ -199,6 +199,9 @@ const isDelivery=params.get('mode')==='delivery';
 // for consistency and because nothing here was defended before this fix.
 function esc(s){ return String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;'); }
 let deliveryConfig={enabled:false,fee:0,freeAbove:0,minOrderValue:0,areaNote:''};
+// The café's GST (Settings → Billing & GST); the server prices with the same values.
+let taxCfg={gstRate:5,pricesIncludeTax:false};
+fetch('/api/tax-config/'+encodeURIComponent(bizId)).then(r=>r.ok?r.json():null).then(c=>{if(c){taxCfg=c;if(document.getElementById('cart-drawer').classList.contains('open'))renderCartBody();}}).catch(()=>{});
 let menu=[],cart={},currentOrder=null,categoryOrder=[];
 // No eager join_business here on purpose: joining the whole branch's public
 // room before an order even exists meant this tab received every OTHER
@@ -393,13 +396,14 @@ function cartItems(){return Object.entries(cart).map(([id,qty])=>{const item=men
 function cartTotals(){
   let s=0,d=0;
   cartItems().forEach(({price,discount:disc,qty})=>{s+=price*qty;d+=price*qty*disc/100;});
-  const t=(s-d)*0.05;
+  const r=Number(taxCfg.gstRate)||0,incl=!!taxCfg.pricesIncludeTax;
+  const t=r?(incl?(s-d)*r/(100+r):(s-d)*(r/100)):0;
   let fee=0;
   if(isDelivery&&deliveryConfig.enabled){
     const goods=s-d;
     fee=(deliveryConfig.freeAbove>0&&goods>=deliveryConfig.freeAbove)?0:(deliveryConfig.fee||0);
   }
-  return{subtotal:s,discount:d,tax:t,fee,total:s-d+t+fee};
+  return{subtotal:s,discount:d,tax:t,fee,total:s-d+(incl?0:t)+fee};
 }
 
 function openCart(){renderCartBody();document.getElementById('cart-overlay').classList.add('open');document.getElementById('cart-drawer').classList.add('open');}
@@ -430,7 +434,7 @@ function renderCartBody(){
       placeBtn.disabled=false;
     }
   }
-  document.getElementById('cart-totals').innerHTML=extraHtml+`<div>Subtotal: ₹${subtotal.toFixed(0)}</div>${discount>0?'<div>Discount: −₹'+discount.toFixed(0)+'</div>':''}<div>GST (5%): ₹${tax.toFixed(0)}</div>${fee>0?'<div>Delivery: ₹'+fee.toFixed(0)+'</div>':''}<div class="total-line">Total: ₹${total.toFixed(0)}</div>`;
+  document.getElementById('cart-totals').innerHTML=extraHtml+`<div>Subtotal: ₹${subtotal.toFixed(0)}</div>${discount>0?'<div>Discount: −₹'+discount.toFixed(0)+'</div>':''}${taxCfg.gstRate>0?`<div>GST (${Number(taxCfg.gstRate)}%${taxCfg.pricesIncludeTax?', included':''}): ₹${tax.toFixed(0)}</div>`:''}${fee>0?'<div>Delivery: ₹'+fee.toFixed(0)+'</div>':''}<div class="total-line">Total: ₹${total.toFixed(0)}</div>`;
 }
 
 async function placeOrder(){

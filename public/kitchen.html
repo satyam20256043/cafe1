@@ -9,6 +9,7 @@
 <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@0;1&family=DM+Sans:wght@300;400;500;600&display=swap" rel="stylesheet"/>
 <link rel="stylesheet" href="/zordic-ui.css"/>
 <script src="/socket.io/socket.io.js"></script>
+<script src="/receipts.js?v=3"></script>
 <style>
 :root{
   /* Remapped onto shared zordic-ui.css tokens (UI5) — local names kept so
@@ -89,6 +90,7 @@ body{font-family:var(--font-body);background:#1a1612;color:#fff;min-height:100vh
 .ticket-actions{padding:10px 14px 14px;display:flex;flex-wrap:wrap;gap:8px}
 .act-btn{flex:1;padding:9px 8px;border-radius:10px;border:none;font-family:var(--font-body);font-size:12px;font-weight:600;cursor:pointer;transition:all 0.15s;min-width:70px;white-space:nowrap}
 .act-btn:active{transform:scale(0.96)}
+.btn-kot{flex:0 0 auto;min-width:0;padding:9px 12px;background:rgba(255,255,255,0.08);color:rgba(255,255,255,0.8);border:1px solid rgba(255,255,255,0.15)}
 .btn-confirm{background:var(--sky);color:#fff}
 .btn-prepare{background:#f59e0b;color:#fff}
 .btn-ready{background:var(--sage);color:#fff}
@@ -181,6 +183,10 @@ body{font-family:var(--font-body);background:#1a1612;color:#fff;min-height:100vh
     <button class="topbar-btn" onclick="loadOrders()">↻ Refresh</button>
     <button class="topbar-btn" id="test-btn" onclick="placeTestOrder()" style="background:rgba(122,158,126,0.15);color:#7a9e7e;border-color:rgba(122,158,126,0.3)" title="Places a real test order to verify the full pipeline">🧪 Test Order</button>
     <button class="topbar-btn" id="sound-btn" onclick="toggleSound()">🔔 Sound Off</button>
+    <button class="topbar-btn" id="autokot-btn" onclick="toggleAutoKot()" title="Print a kitchen ticket for every new order on this device">🖨 Auto-KOT Off</button>
+    <select class="topbar-btn" id="kot-paper" onchange="ZPrint.setPaper(this.value)" title="Printer paper width on this device">
+      <option value="80">80 mm</option><option value="58">58 mm</option>
+    </select>
   </div>
 </div>
 
@@ -367,8 +373,12 @@ function actionBtns(order, orderId, status) {
       btns.push(`<button class="act-btn btn-payment" onclick="confirmPayment('${id}')">💰 Paid Online — Confirm</button>`);
     }
   }
-  if (!['served','delivered','cancelled'].includes(status))
+  // A billed order stays on its bill until the bill is cancelled (server enforces it too).
+  if (!['served','delivered','cancelled'].includes(status) && !order.invoice_id)
     btns.push(`<button class="act-btn btn-cancel" onclick="updateStatus('${id}','cancelled')">✕ Cancel</button>`);
+  // Last, so it shares the bottom row with Cancel instead of squeezing the main actions.
+  if (status !== 'cancelled')
+    btns.push(`<button class="act-btn btn-kot" onclick="printKot('${id}')" title="Print kitchen ticket">🖨 KOT</button>`);
   return btns.join('');
 }
 
@@ -521,9 +531,40 @@ function playOrderAlert() {
 // Request notification permission on load
 if (Notification.permission === 'default') Notification.requestPermission();
 
+// ── Kitchen tickets (KOT) ─────────────────────────────────────────────────────
+// Auto-KOT is per device: only the screen next to the kitchen printer should print.
+const AUTO_KOT_KEY = 'zd_auto_kot_' + bizId;
+let autoKot = false;
+try { autoKot = localStorage.getItem(AUTO_KOT_KEY) === '1'; } catch (e) {}
+const _printedKots = new Set(); // a re-sent or re-approved order never prints twice
+function renderAutoKotBtn() {
+  const btn = document.getElementById('autokot-btn');
+  btn.textContent = autoKot ? '🖨 Auto-KOT On' : '🖨 Auto-KOT Off';
+  btn.classList.toggle('on', autoKot);
+}
+function toggleAutoKot() {
+  autoKot = !autoKot;
+  try { localStorage.setItem(AUTO_KOT_KEY, autoKot ? '1' : '0'); } catch (e) {}
+  renderAutoKotBtn();
+  showToast(autoKot ? '🖨 New orders will print a kitchen ticket' : 'Auto-KOT off', 'info');
+}
+function printKot(orderId) {
+  const o = orders.find(x => String(x.id || x.order_id || '') === String(orderId));
+  if (!o) return;
+  const reprint = _printedKots.has(String(orderId));
+  _printedKots.add(String(orderId));
+  ZPrint.kot(o, { cafeName: document.getElementById('cafe-tag').textContent, reprint });
+}
+renderAutoKotBtn();
+document.getElementById('kot-paper').value = ZPrint.getPaper();
+
 socket.on('new_order', ({ businessId, order }) => {
   if (String(businessId) !== String(bizId)) return;
   playOrderAlert();
+  if (autoKot && order && order.id && !_printedKots.has(String(order.id))) {
+    _printedKots.add(String(order.id));
+    ZPrint.kot(order, { cafeName: document.getElementById('cafe-tag').textContent });
+  }
   const exists = orders.findIndex(o => String(o.id || o.order_id || '') === String(order.id || order.order_id || ''));
   if (exists < 0) orders.unshift(order);
   else orders[exists] = order;
